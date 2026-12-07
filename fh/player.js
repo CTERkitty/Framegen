@@ -1,0 +1,957 @@
+// The pipeline of one page: a <video> into the engine's stream, the Pacer's ticks onto the overlay canvas. Source frames
+// arrive through requestVideoFrameCallback, display ticks through requestAnimationFrame; the Pacer says what to present
+// on each tick and what to generate for the coming ones (the engine's ARCHITECTURE.md, the Pacer). Everything GPU-side lives on
+// the backend's device: the stream's slots, the canvas, the upscaler.
+import { log } from './log.js';
+import { loadEngine, tuneStore, SIZES } from './engine.js';
+import { makeReadable, isCorsError } from './capture.js';
+import { Presenter } from './present.js';
+import { Upscaler } from './upscale.js';
+
+const url = p => chrome.runtime.getURL(p);
+// The engine package the model key selects: flyhigh2 is the newer 0.8.2 build, kept beside the 0.5.1 one in engine/.
+const ENGINE_DIRS = { flyhigh: 'engine/', flyhigh2: 'engine/flyhigh2/' };
+const engineUrls = model => {
+  const dir = ENGINE_DIRS[model] || ENGINE_DIRS.flyhigh;
+  return {
+    module: url(dir + 'flyhigh_web.js'), adapters: url(dir + 'adapters.js'),
+    graph: url(dir + 'graph.json'), manifest: url(dir + 'flyhighfg.json'), weights: url(dir + 'flyhighfg.bin'),
+  };
+};
+const SR_URLS = { module: url('rt/sr.js'), weights: url('assets/rt_sr.bin'), manifest: url('assets/rt_sr.json') };
+const BLOCKED_MESSAGE = "此网站的安全策略禁止扩展使用 WebAssembly，Framegen 在这里无法运行";
+const GPU_HELP = 'WebGPU 未开启。请在浏览器设置中开启“使用图形加速”，重启浏览器并更新显卡驱动。过旧的显卡不受支持。';
+const NO_ADAPTER_HELP = '浏览器当前没有给 WebGPU 分配显卡。请重启浏览器（驱动重置后，例如游戏崩溃，它会一直关闭到重启）；若仍然如此，请在 chrome://gpu 确认 WebGPU 为硬件加速并更新显卡驱动。';
+const MAX_INPUTS = 24, MAX_OUTPUTS = 20;
+// an output not named by a present within this time after its due was dropped or superseded: the slot is free again
+const OUTPUT_HOLD_MS = 250;
+const UI_INTERVAL_MS = 1000 / 15;
+const HUD_INTERVAL_MS = 400;
+const TUNE_IDLE_POLL_MS = 3000, TUNE_FORCE_AFTER_MS = 120000;
+
+export const STREAM_KEYS = ['res', 'anime', 'periodicRepair', 'cadenceSmoothing', 'guard', 'renderCubic', 'sr'];
+export const PACER_KEYS = ['factor', 'targetFps', 'fpsLimit', 'limitToDisplay', 'fillDisplay', 'motionAdaptive', 'anime', 'cadenceSmoothing', 'periodicRepair'];
+export const PRESENT_KEYS = ['hdr', 'sharpness', 'pictureMode'];
+export const MODE_KEYS = ['fg', 'sr', 'hdr', 'sharpness', 'pictureMode', 'compare'];
+
+const isIntegrated = name => /intel|iris|uhd|graphics 6|vega|radeon\(tm\) graphics|apu/i.test(name)
+  && !/nvidia|geforce|rtx|gtx|radeon rx|arc a|arc b/i.test(name);
+
+export class Player {
+  constructor({ settings, overlay, subtitles, notices, hooks, benchMode = false }) {
+    this.settings = settings;
+    this.overlay = overlay;
+    this.subtitles = subtitles;
+    this.notices = notices;
+    this.hooks = hooks;
+    this.benchMode = benchMode;
+    this.backend = null;
+    this.backendLoading = null;
+    this.kernelsReady = null;
+    this.blocked = null;
+    this.sys = { gpu: '-', f16: false, integrated: false, hdrOk: false, hdrOn: false };
+    try { this.sys.hdrOk = !!(window.matchMedia && matchMedia('(dynamic-range: high)').matches); } catch { /* no media queries */ }
+    this.video = null;
+    this.watched = null;
+    this.running = false;
+    this.epoch = 0;
+    this.rvfc = { id: null, video: null };
+    this.rafId = null;
+    this.stream = null;
+    this.streamKey = '';
+    this.spec = null;
+    this.pacer = null;
+    this.pacerKey = '';
+    this.recording = false;
+    this.source = null;
+    this.costs = null;
+    this.costSink = null;
+    this.presenter = null;
+    this.upscaler = null;
+    this.poolDims = null;
+    this.prev = -1;
+    this.recent = [];
+    this.outputSlots = [];
+    this.compareRing = [];
+    this.lastShownSource = -1;
+    this.busy = false;
+    this.lastPts = null;
+    this.lastPresentedFrames = null;
+    this.sourceIntervalMs = 42;
+    this.stats = this.freshStats();
+    this.nextUiAt = 0;
+    this.hudAt = 0;
+    this.lastRect = null;
+    this.tuneTimer = 0;
+    this.tuning = false;
+    this.recovering = false;
+    this.onSourceChange = () => this.resetPipeline('source change', true);
+    this.onRateChange = () => this.resetPipeline('rate change', false);
+  }
+
+  freshStats() {
+    return { fpsWin: [], dropWin: [], drops: 0, factor: 1, inputExhausted: 0, presents: 0 };
+  }
+
+  get cfg() { return this.settings.cfg; }
+  isRunning() { return this.running; }
+
+  needsCanvas() {
+    const c = this.cfg;
+    return c.fg || (c.sr && !!this.backend?.f16) || (c.hdr && this.sys.hdrOk) || c.sharpness > 0 || c.pictureMode !== 'original' || c.compare;
+  }
+
+  // ---------- backend ----------
+  async ensureBackend() {
+    if (this.backend) return this.backend;
+    if (!this.backendLoading) {
+      this.backendLoading = (async () => {
+        await this.settings.ready;
+        if (!navigator.gpu) throw new Error(GPU_HELP);
+        // the engine would fail on the same empty answer with wgpu's backend dump instead of something a viewer can act on
+        const adapter = await navigator.gpu.requestAdapter().catch(() => null);
+        if (!adapter) throw new Error(NO_ADAPTER_HELP);
+        await tuneStore.load();
+        let backend;
+        try {
+          backend = await loadEngine(engineUrls(this.cfg?.model || 'flyhigh'));
+        } catch (e) {
+          if (e?.wasmBlocked) {
+            // Chrome applies the page's CSP to the content script's world when WebAssembly compiles: without
+            // 'wasm-unsafe-eval' or 'unsafe-eval' in its script-src nothing in the extension can run the engine here
+            this.blocked = BLOCKED_MESSAGE;
+            log(this.blocked, e.message);
+            throw new Error(this.blocked);
+          }
+          throw e;
+        }
+        this.sys.gpu = backend.name;
+        this.sys.f16 = backend.f16;
+        this.sys.integrated = isIntegrated(backend.name);
+        backend.device.lost
+          .then(info => this.onDeviceLost(backend, info))
+          .catch(e => log('device loss handler', e));
+        this.backend = backend;
+        log('backend', backend.kind, backend.class, backend.name, backend.timestamps ? 'timestamps' : 'no timestamps');
+        // starts on hover, before the click: start() waits for whatever is left
+        this.kernelsReady = backend.precompile().catch(e => log('precompile', e));
+        return backend;
+      })().finally(() => { this.backendLoading = null; });
+    }
+    return this.backendLoading;
+  }
+
+  // Adapter info for the popup before any device exists: no device, no weights.
+  async probeAdapter() {
+    if (this.backend || this.sys.gpu !== '-' || !navigator.gpu) return;
+    try {
+      const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (!adapter) return;
+      const info = adapter.info || {};
+      this.sys.gpu = info.description || [info.vendor, info.architecture].filter(Boolean).join(' ') || 'unknown GPU';
+      this.sys.f16 = adapter.features.has('shader-f16');
+      this.sys.integrated = isIntegrated(this.sys.gpu);
+    } catch { /* leave unknown */ }
+  }
+
+  preload() {
+    return this.blocked ? Promise.reject(new Error(this.blocked)) : this.ensureBackend();
+  }
+
+  // ---------- the stream and the pacer ----------
+  repairLevel() {
+    const c = this.cfg;
+    return c.periodicRepair === false ? 0 : c.anime ? 2 : 1;
+  }
+
+  // Video mode: one source frame of lookahead and cadence re-timing of drawings held on 2s; anime with cadence
+  // smoothing and repair on.
+  videoMode() {
+    const c = this.cfg;
+    return !!(c.anime && c.cadenceSmoothing && c.periodicRepair !== false);
+  }
+
+  // A rung above the source's own pixels only interpolates detail the video never had: cap the internal
+  // render at the largest rung the source's short side actually fills, so a 1080p video never renders at
+  // 1440p however high the quality setting is. The 8px slack covers rungs that are not 16-aligned (1080 vs 1088).
+  resForSource(res) {
+    const v = this.video;
+    const short = Math.min(Number(v?.videoWidth) || 0, Number(v?.videoHeight) || 0);
+    if (!short) return res;
+    let fitted = 0;
+    for (const key in SIZES) {
+      const rung = Number(key);
+      if (rung <= short + 8 && rung > fitted) fitted = rung;
+    }
+    return fitted ? Math.min(res, fitted) : res;
+  }
+
+  // the rung actually rendered: capped by the source, not just by the setting
+  activeRes() {
+    return this.spec?.res || this.resForSource(this.cfg.res);
+  }
+
+  resLabel() {
+    const res = this.activeRes();
+    return res < this.cfg.res ? `${res}p（源上限）` : `${res}p`;
+  }
+
+  buildSpec(width, height) {
+    const c = this.cfg;
+    const spec = { width, height, res: this.resForSource(c.res), repair: this.repairLevel(), render: c.renderCubic ? 'bicubic' : 'bilinear',
+      guard: !!c.guard, video: this.videoMode(), anime: !!c.anime, tune: null };
+    spec.tune = tuneStore.get(this.backend.tuneKey(spec));
+    return spec;
+  }
+
+  pacerOptions() {
+    const c = this.cfg;
+    const mode = c.factor === 'auto' ? 'auto' : c.factor === 'hz' ? 'display_hz'
+      : c.factor === 'target' ? { target: c.targetFps } : { factor: Number(c.factor) };
+    const w = this.spec?.width || 848, h = this.spec?.height || 480;
+    return {
+      mode,
+      fpsLimit: c.factor === 'auto' ? c.fpsLimit : null,
+      limitToDisplay: c.limitToDisplay !== false,
+      fillDisplay: c.fillDisplay === true,
+      motionAdaptive: c.motionAdaptive !== false,
+      lookahead: !!this.spec?.video,
+      gpuTimestamps: !!this.backend?.timestamps,
+      playbackRate: this.playbackRate(),
+      // until the first measurement: with the fast render and linear t a generated frame is only the render (about
+      // 0.2 to 1 ms), the exact render about 1 ms at the 480 rung on a mid-range GPU. A seed far above the real cost
+      // kept fixed factors from generating at all, and held Auto at x2 wherever the measurement did not land
+      midCostSeedMs: this.backend?.sessionOptions(this.spec || { width: w, height: h, res: this.resForSource(this.cfg.res) }).linearT ? 1 : 3,
+    };
+  }
+
+  playbackRate() {
+    return Math.max(0.01, Math.abs(Number(this.video?.playbackRate) || 1));
+  }
+
+  ensurePacer(now = performance.now()) {
+    const options = this.pacerOptions();
+    const key = JSON.stringify(options);
+    if (!this.pacer) {
+      this.pacer = this.backend.createPacer(options);
+      this.pacerKey = key;
+      this.syncRecording();
+      return;
+    }
+    if (key === this.pacerKey) return;
+    this.pacerKey = key;
+    try { this.pacer.setOptions(now, options); } catch (e) { log('pacer options', e); }
+  }
+
+  syncRecording() {
+    if (!this.pacer) return;
+    const wanted = this.benchMode || this.cfg.debug;
+    if (wanted && !this.recording) {
+      this.pacer.record(`Framegen ${this.hooks.version} ${this.backend.class} ${navigator.userAgent}`);
+      this.recording = true;
+    } else if (!wanted && this.recording) {
+      this.pacer.stopRecording();
+      this.recording = false;
+    }
+  }
+
+  // The stream for the current pool size and settings; rebuilt when either changes (tens of milliseconds).
+  ensureStream(width, height) {
+    const spec = this.buildSpec(width, height);
+    const key = JSON.stringify(spec);
+    if (this.stream && key === this.streamKey) return false;
+    const now = performance.now();
+    this.freeStream();
+    this.stream = this.backend.openStream(spec);
+    this.source = new this.backend.adapters.VideoSource(this.backend.device, this.stream);
+    this.spec = spec;
+    this.streamKey = key;
+    this.warmedUp = false;
+    this.presenter?.invalidate();
+    this.resetSlots();
+    if (this.pacer) {
+      this.ensurePacer(now);
+      this.pacer.reset(now);
+      const pacer = this.pacer, stream = this.stream;
+      // a sample from a replaced stream or pacer must not teach the current one
+      this.costSink = { costSample: (...sample) =>
+        this.stream === stream && this.pacer === pacer && pacer.costSample(...sample) };
+      this.costs = new this.backend.adapters.CostSampler(this.costSink, this.backend.nudge);
+    }
+    log('stream', `${width}x${height}`, spec.video ? 'video' : 'realtime', `rung ${spec.res}`, `repair ${spec.repair}`, spec.tune ? 'tuned' : 'untuned', this.backend.class);
+    if (!spec.tune) this.scheduleTune(spec);
+    return true;
+  }
+
+  freeStream() {
+    this.costSink = null;
+    if (!this.stream) return;
+    try { this.stream.free(); } catch { /* already freed */ }
+    this.stream = null;
+    this.source = null;
+    this.streamKey = '';
+  }
+
+  resetSlots() {
+    this.prev = -1;
+    this.recent = [];
+    this.outputSlots = [];
+    this.compareRing = [];
+    this.lastShownSource = -1;
+    this.lastPts = null;
+    this.lastPresentedFrames = null;
+  }
+
+  // A seek, a new source, a rate change: forget the pushed frames and the output grid.
+  resetPipeline(reason, hideCanvas) {
+    const now = performance.now();
+    this.resetSlots();
+    this.poolDims = null;
+    if (this.stream) { try { this.stream.reset(); } catch (e) { log('stream reset', e); } }
+    if (this.pacer) {
+      this.pacerKey = '';
+      this.ensurePacer(now);
+      this.pacer.reset(now);
+    }
+    if (hideCanvas) {
+      this.overlay.hideInstant();
+      this.overlay.resetGeometry();
+    }
+    if (this.cfg.debug) log('pipeline reset:', reason);
+  }
+
+  // ---------- autotune (idle only: 5 to 15 s of GPU time on the engine, 0.3 s on the previous one) ----------
+  scheduleTune(spec) {
+    clearTimeout(this.tuneTimer);
+    const key = this.backend.tuneKey(spec);
+    const t0 = performance.now();
+    const tick = () => {
+      if (!this.backend || tuneStore.get(key) || this.tuning) return;
+      if (!this.spec || this.backend.tuneKey(this.spec) !== key) return;
+      const idle = !this.running || !this.video || this.video.paused;
+      if (idle || performance.now() - t0 > TUNE_FORCE_AFTER_MS) { this.runTune(spec, key); return; }
+      this.tuneTimer = setTimeout(tick, TUNE_IDLE_POLL_MS);
+    };
+    this.tuneTimer = setTimeout(tick, 4000);
+  }
+
+  async runTune(spec, key) {
+    this.tuning = true;
+    const backend = this.backend;
+    try {
+      const t0 = performance.now();
+      const table = await backend.autotune(spec);
+      if (!table) { log('autotune: no timestamp queries, default kernel routing kept'); return; }
+      await tuneStore.put(key, table);
+      log('autotune', key, `${(performance.now() - t0).toFixed(0)} ms`);
+      // the table applies at the next stream build: when idle, now
+      if (this.backend === backend && this.stream && !this.running) this.streamKey = '';
+    } catch (e) {
+      log('autotune skipped', e);
+    } finally {
+      this.tuning = false;
+    }
+  }
+
+  // ---------- pool size ----------
+  // Presentation-sized pools for the sharp full-resolution render; with the upscaler active and a genuinely smaller
+  // source, the native pixels, so it gets real low-resolution input instead of a frame already enlarged to the canvas.
+  wantedPoolDims() {
+    const v = this.video;
+    const fw = v.videoWidth, fh = v.videoHeight;
+    const s = Math.min(1, 1920 / fw, 1080 / fh);
+    const sw = Math.round(fw * s), sh = Math.round(fh * s);
+    const ow = this.overlay.width, oh = this.overlay.height;
+    if (this.cfg.sr && this.backend.f16 && Upscaler.needed(sw, sh, ow, oh)) return [sw, sh];
+    if (ow && oh) return [ow, oh];
+    return [sw, sh];
+  }
+
+  // Dead-banded against the committed size: the canvas backing is round(rect * DPR) and player chrome, hover controls
+  // or a scrollbar nudge it by a few pixels every tick, and a rebuilt stream is a visible freeze.
+  poolDimsNow() {
+    const dims = this.wantedPoolDims();
+    const stable = this.poolDims;
+    if (stable) {
+      const tolW = Math.max(16, Math.round(dims[0] * 0.02)), tolH = Math.max(16, Math.round(dims[1] * 0.02));
+      if (Math.abs(stable[0] - dims[0]) <= tolW && Math.abs(stable[1] - dims[1]) <= tolH) return stable;
+    }
+    this.poolDims = dims;
+    return dims;
+  }
+
+  // ---------- presenting ----------
+  ensurePresenter() {
+    if (this.presenter) return;
+    this.presenter = new Presenter(this.backend.device, this.overlay.ensure(), log);
+    this.configurePresenter();
+  }
+
+  configurePresenter() {
+    if (!this.presenter) return;
+    this.sys.hdrOn = this.presenter.configure({ hdr: this.cfg.hdr && this.sys.hdrOk, sharpness: this.cfg.sharpness, pictureMode: this.cfg.pictureMode });
+  }
+
+  ensureUpscaler() {
+    if (!(this.cfg.sr || this.cfg.pictureMode === 'detail') || !this.backend?.f16) return;
+    if (!this.upscaler) this.upscaler = new Upscaler(this.backend.device, SR_URLS, { nudge: this.backend.nudge, log });
+    this.upscaler.load().catch(e => log('SR', e));
+  }
+
+  present(texture, now, { source = -1 } = {}) {
+    if (!this.presenter || !this.overlay.fitSupported) return;
+    let tex = texture;
+    if ((this.cfg.sr || this.cfg.pictureMode === 'detail') && this.backend.f16 && this.upscaler?.ready
+        && Upscaler.needed(texture.width, texture.height, this.overlay.width, this.overlay.height)) {
+      tex = this.upscaler.process(texture, now, this.costSink) || texture;
+    }
+    let compare = null;
+    if (this.cfg.compare && this.stream) {
+      const ring = this.compareRing;
+      while (ring.length > 1 && ring[1].at <= now) ring.shift();
+      if (ring.length && ring[0].at <= now) compare = this.stream.inputTexture(ring[0].slot);
+    }
+    const drawn = this.presenter.present(tex, { compare, splitX: this.hooks.splitX(), width: this.overlay.width, height: this.overlay.height });
+    if (!drawn) return;
+    if (source >= 0) this.lastShownSource = source;
+    if (!this.overlay.visible) this.preparing(false);
+    this.overlay.reveal();
+    this.stats.presents++;
+    const win = this.stats.fpsWin;
+    win.push(now);
+    while (win.length && win[0] < now - 1000) win.shift();
+  }
+
+  // ---------- lifecycle ----------
+  cancelLoops() {
+    this.epoch++;
+    if (this.rvfc.id !== null && this.rvfc.video) {
+      try { this.rvfc.video.cancelVideoFrameCallback(this.rvfc.id); } catch { /* gone */ }
+    }
+    this.rvfc = { id: null, video: null };
+    if (this.rafId !== null) { try { cancelAnimationFrame(this.rafId); } catch { /* gone */ } }
+    this.rafId = null;
+    return this.epoch;
+  }
+
+  watch(video) {
+    if (this.watched === video) return;
+    if (this.watched) {
+      this.watched.removeEventListener('emptied', this.onSourceChange);
+      this.watched.removeEventListener('seeking', this.onSourceChange);
+      this.watched.removeEventListener('ratechange', this.onRateChange);
+    }
+    this.watched = video;
+    video.addEventListener('emptied', this.onSourceChange);
+    video.addEventListener('seeking', this.onSourceChange);
+    video.addEventListener('ratechange', this.onRateChange);
+  }
+
+  async start(video) {
+    if (this.running && this.video === video) return;
+    this.running = false;
+    const epoch = this.cancelLoops();
+    this.preparing(true);
+    this.video = video;
+    this.watch(video);
+    await this.ensureBackend();
+    if (epoch !== this.epoch || this.video !== video) return;
+    const backend = this.backend;
+    this.overlay.ensure();
+    this.ensurePresenter();
+    this.overlay.show();
+    this.resetSlots();
+    this.poolDims = null;
+    this.overlay.resetGeometry();
+    this.layoutOverlay(null);
+    this.stats = this.freshStats();
+    const now = performance.now();
+    this.ensurePacer(now);
+    this.pacer.reset(now);
+
+    if (this.needsCanvas() && video.videoWidth && video.videoHeight && this.overlay.fitSupported) {
+      if (this.kernelsReady) {
+        const t0 = performance.now();
+        await Promise.all([this.kernelsReady, this.presenter.ready]);
+        if (epoch !== this.epoch || this.video !== video) return;
+        if (this.cfg.debug) log('kernels ready', `${(performance.now() - t0).toFixed(0)} ms after the click`);
+      }
+      const [w, h] = this.poolDimsNow();
+      this.ensureStream(w, h);
+      // a cross-origin video fails on its first read: find out (and reload it with CORS) before anything is shown
+      try {
+        this.probe(video);
+      } catch (e) {
+        if (isCorsError(e)) {
+          this.notices.showCritical('Framegen: 视频缺少 CORS，正在重新加载');
+          await makeReadable(video, log);
+          if (epoch !== this.epoch || this.video !== video) return;
+          try { this.probe(video); } catch (e2) { log('probe skipped', e2.name || e2); }
+        } else if (e?.name === 'OperationError') {
+          log('probe skipped (no decoded frame yet)');
+        } else throw e;
+      }
+      if (epoch !== this.epoch || this.video !== video) return;
+      if (!this.warmedUp) {
+        const t0 = performance.now();
+        try { await backend.warmUp(this.stream); } catch (e) { log('warm-up skipped', e); }
+        this.warmedUp = true;
+        if (epoch !== this.epoch || this.video !== video) return;
+        log('warm-up', `${(performance.now() - t0).toFixed(0)} ms`);
+        backend.rememberKernels();
+      }
+    }
+    this.ensureUpscaler();
+    this.running = true;
+    this.pacer.reset(performance.now());
+    // the first seconds stall while the browser prepares pipelines: not a GPU limit
+    this.pacer.modeChange(performance.now());
+    if (!this.needsCanvas()) { this.overlay.passthrough(); this.preparing(false); }
+    this.notices.setHud('', this.cfg.debug || this.cfg.showFps);
+    if (this.sys.integrated) {
+      this.notices.advise(`浏览器正在使用核显（${this.sys.gpu}）。要跑满帧：`
+        + 'Windows 设置 → 显示 → 图形 → Chrome → 高性能，然后重启浏览器。', 14000);
+    }
+    this.hooks.onStateChange(true);
+    this.armVideoFrames(epoch);
+    this.armTicks(epoch);
+  }
+
+  // Reads the current frame into a slot without presenting it: the canvas stays transparent over the playing video until
+  // the Pacer's first present, so the kernels' first-use compilation (the warm-up) never shows as a frozen frame.
+  probe(video) {
+    const slot = this.stream.nextInput([]);
+    if (slot < 0) return;
+    this.source.write(slot, video);
+  }
+
+  preparing(on) {
+    if (this.isPreparing === on) return;
+    this.isPreparing = on;
+    this.hooks.onPreparing?.(on);
+  }
+
+  stop() {
+    const wasRunning = this.running;
+    this.preparing(false);
+    // kernels compiled while running (the classifier, the cadence composite, a tuned conv variant) join the list
+    this.backend?.rememberKernels();
+    this.running = false;
+    this.cancelLoops();
+    this.overlay.fadeOut(() => !this.running);
+    this.notices.hideAll();
+    this.subtitles.sync({ active: false, video: this.video, canvas: this.overlay.canvas, canvasVisible: false });
+    this.compareRing = [];
+    if (this.pacer) this.pacer.reset(performance.now());
+    if (wasRunning) this.hooks.onStateChange(false);
+  }
+
+  armVideoFrames(epoch) {
+    const video = this.video;
+    if (!this.running || epoch !== this.epoch || !video) return;
+    const id = video.requestVideoFrameCallback((now, metadata) => {
+      if (this.rvfc.id === id) this.rvfc = { id: null, video: null };
+      if (!this.running || epoch !== this.epoch || this.video !== video) return;
+      this.onVideoFrame(metadata, epoch);
+    });
+    this.rvfc = { id, video };
+  }
+
+  armTicks(epoch) {
+    if (!this.running || epoch !== this.epoch) return;
+    const id = requestAnimationFrame(now => {
+      if (this.rafId === id) this.rafId = null;
+      if (!this.running || epoch !== this.epoch) return;
+      this.onTick(now, epoch);
+    });
+    this.rafId = id;
+  }
+
+  // ---------- source frames ----------
+  async onVideoFrame(metadata, epoch) {
+    this.armVideoFrames(epoch);
+    const video = this.video;
+    if (video.videoWidth !== this.overlay.sourceWidth || video.videoHeight !== this.overlay.sourceHeight) this.layoutOverlay(null);
+    if (!this.overlay.fitSupported) return;
+    if (!this.needsCanvas()) { this.overlay.passthrough(); return; }
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      const now = performance.now();
+      if (!video.videoWidth || !video.videoHeight) return;
+      const [w, h] = this.poolDimsNow();
+      this.ensureStream(w, h);
+      const stream = this.stream;
+      const pts = Number.isFinite(metadata?.mediaTime) ? metadata.mediaTime * 1000 : now * this.playbackRate();
+      const presented = Number(metadata?.presentedFrames);
+      let skipped = 0;
+      if (Number.isFinite(presented)) {
+        if (this.lastPresentedFrames !== null && presented - this.lastPresentedFrames > 1) skipped = presented - this.lastPresentedFrames - 1;
+        this.lastPresentedFrames = presented;
+      }
+      if (this.lastPts !== null && pts > this.lastPts) {
+        const d = (pts - this.lastPts) / (skipped + 1);
+        if (d > 1 && d < 500) this.sourceIntervalMs = this.sourceIntervalMs * 0.9 + d * 0.1;
+      }
+      this.lastPts = pts;
+
+      if (!this.cfg.fg) {
+        // generation off: the canvas shows the source frame at once (upscale, HDR, sharpening, compare)
+        const slot = stream.nextInput(this.lastShownSource >= 0 ? [this.lastShownSource] : []);
+        if (slot < 0) return;
+        this.source.write(slot, video);
+        this.present(stream.inputTexture(slot), now, { source: slot });
+        this.stats.factor = 1;
+        return;
+      }
+
+      const slot = stream.nextInput(this.inUse());
+      if (slot < 0) {
+        if (stream.report().inputs < MAX_INPUTS) { stream.addInput(); this.presenter?.invalidate(); }
+        this.stats.inputExhausted++;
+        return;
+      }
+      this.source.write(slot, video);
+      // the first frame after a start goes up at once: the canvas appears with the picture the video shows and holds
+      // it for the presentation delay, after which the Pacer's frames follow it forwards. Appearing with the Pacer's
+      // first frame instead stepped the picture back by that delay, and a fade blended the two timelines
+      if (!this.overlay.visible) this.present(stream.inputTexture(slot), now, { source: slot });
+      let kind = 'motion', motion;
+      if (this.prev >= 0) {
+        const c = await this.backend.nudge.wrap(stream.classify(this.prev, slot));
+        if (!this.running || epoch !== this.epoch || stream !== this.stream) return;
+        kind = c.kind;
+        motion = c.motion;
+      }
+      const t = performance.now();
+      // media time as it is: the Pacer has the playback rate. Dividing here as well made a 60 fps video at 1.5x read as
+      // 135 fps, and Auto stopped generating
+      const flush = this.pacer.sourceFrame(t, { id: slot, ptsMs: pts, kind, motion, skipped });
+      this.generate(t, flush);
+      const p = this.costs.push(stream, slot, pts);
+      if (p.statsPending) await this.backend.nudge.wrap(stream.stats());
+      if (stream !== this.stream) return;
+      this.prev = slot;
+      const history = Math.max(3, Math.ceil(this.pacer.delayMs() / Math.max(1, this.sourceIntervalMs / this.playbackRate())) + 3);
+      this.recent.push(slot);
+      while (this.recent.length > history) this.recent.shift();
+      if (this.cfg.compare) {
+        this.compareRing.push({ slot, at: t + this.pacer.delayMs() });
+        while (this.compareRing.length > history) this.compareRing.shift();
+      }
+    } catch (e) {
+      if (e?.name === 'OperationError') {
+        log('frame skipped (decoder gap)');
+      } else if (isCorsError(e)) {
+        this.fail('Framegen: 视频无法读取（CORS）', e);
+      } else {
+        this.fail('Framegen 错误: ' + (e?.message || e), e);
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  inUse() {
+    const used = this.recent.slice();
+    for (const c of this.compareRing) used.push(c.slot);
+    if (this.lastShownSource >= 0) used.push(this.lastShownSource);
+    return used;
+  }
+
+  fail(message, error) {
+    log(message, error);
+    this.stop();
+    this.notices.showCritical(message);
+  }
+
+  // ---------- generated frames ----------
+  acquireOutput(now, dueMs) {
+    const slots = this.outputSlots;
+    const count = this.stream.report().outputs;
+    while (slots.length < count) slots.push({ token: null, freeAt: 0 });
+    let slot = slots.findIndex(output => output.freeAt <= now);
+    if (slot < 0) {
+      // every output is still queued for a present: generate nothing rather than overwrite a frame the Pacer will show
+      if (count >= MAX_OUTPUTS) return -1;
+      slot = this.stream.addOutput();
+      slots[slot] = { token: null, freeAt: 0 };
+      this.presenter?.invalidate();
+    }
+    slots[slot].token = null;
+    slots[slot].freeAt = Math.max(now, dueMs) + OUTPUT_HOLD_MS;
+    return slot;
+  }
+
+  generate(now, requests) {
+    if (!requests || !requests.length) return;
+    for (const r of requests) {
+      const out = this.acquireOutput(now, r.due_ms);
+      if (out < 0) { this.pacer.skipped(r.id); continue; }
+      let written = false;
+      try { written = this.costs.generate(this.stream, r, out); } catch (e) { log('generate', e); }
+      const slot = this.outputSlots[out];
+      if (written) {
+        // the Pacer's output id is an opaque u32: a late tick must name the frame even after the texture is recycled
+        slot.token = r.id >>> 0;
+        this.pacer.generated(now, r.id, slot.token);
+      } else {
+        slot.freeAt = 0;
+        this.pacer.skipped(r.id);
+      }
+    }
+  }
+
+  // ---------- display ticks ----------
+  onTick(now, epoch) {
+    try { this.tickBody(now); } catch (e) { log('tick', e); }
+    finally { this.armTicks(epoch); }
+  }
+
+  tickBody(now) {
+    const video = this.video;
+    if (video && !video.isConnected) { this.stop(); this.hooks.onVideoGone(); return; }
+    if (now >= this.nextUiAt) {
+      this.nextUiAt = now + UI_INTERVAL_MS;
+      const rect = video.getBoundingClientRect();
+      this.lastRect = rect;
+      this.layoutOverlay(rect);
+      this.hooks.onUiTick(now, rect);
+    }
+    if (!this.needsCanvas()) { this.overlay.passthrough(); return; }
+    if (!this.cfg.fg || !this.stream || !this.pacer) return;
+    const tick = this.pacer.tick(now);
+    if (tick.present) {
+      const f = tick.present.frame;
+      if ('output' in f) {
+        const slot = this.outputSlots.findIndex(output => output.token === f.output);
+        if (slot >= 0) {
+          this.present(this.stream.outputTexture(slot), now);
+          this.outputSlots[slot].token = null;
+          this.outputSlots[slot].freeAt = 0;
+        } else if (this.lastShownSource >= 0) {
+          this.present(this.stream.inputTexture(this.lastShownSource), now, { source: this.lastShownSource });
+        } else {
+          this.overlay.passthrough();
+        }
+      } else {
+        this.present(this.stream.inputTexture(f.source), now, { source: f.source });
+      }
+    }
+    if (tick.dropped) {
+      this.stats.drops += tick.dropped;
+      for (let i = 0; i < tick.dropped; i++) this.stats.dropWin.push(now);
+    }
+    while (this.stats.dropWin.length && this.stats.dropWin[0] < now - 2000) this.stats.dropWin.shift();
+    this.stats.factor = tick.factor;
+    this.generate(now, tick.generate);
+    if (now - this.hudAt > HUD_INTERVAL_MS) {
+      this.hudAt = now;
+      this.notices.setHud(this.hudText(), this.cfg.debug || this.cfg.showFps);
+      this.hooks.onStatus();
+    }
+  }
+
+  layoutOverlay(rect) {
+    const changed = this.overlay.position(this.video, rect, { needsCanvas: this.needsCanvas(), debug: this.cfg.debug });
+    if (changed && this.running) this.resetPipeline('canvas geometry', false);
+    this.subtitles.sync({ active: this.cfg.subtitleOverlay && this.running && this.needsCanvas() && !!this.video,
+      video: this.video, canvas: this.overlay.canvas, canvasVisible: this.overlay.fitSupported && this.overlay.visible });
+  }
+
+  // ---------- settings ----------
+  applySettings(changed) {
+    const has = keys => keys.some(k => changed.has(k));
+    if (has(STREAM_KEYS)) {
+      // a higher rung the source cannot fill leaves the spec unchanged: rebuilding the stream for it would
+      // only freeze the picture for nothing
+      const resMatters = !this.spec || this.resForSource(this.cfg.res) !== this.spec.res;
+      if (resMatters || STREAM_KEYS.some(k => k !== 'res' && changed.has(k))) {
+        this.streamKey = '';
+        this.poolDims = null;
+      }
+    }
+    if (has(PACER_KEYS) && this.pacer && this.backend) {
+      this.pacerKey = '';
+      this.ensurePacer();
+      this.pacer.reset(performance.now());
+    }
+    if (has(PRESENT_KEYS)) this.configurePresenter();
+    if (changed.has('sr') || changed.has('pictureMode')) this.ensureUpscaler();
+    if (has(MODE_KEYS) && this.running) {
+      if (this.pacer) this.pacer.reset(performance.now());
+      if (!this.needsCanvas()) this.overlay.passthrough();
+      else this.layoutOverlay(null);
+    }
+    if (!this.cfg.compare) this.compareRing = [];
+    if (changed.has('debug')) this.syncRecording();
+    if (changed.has('showFps') || changed.has('debug')) this.notices.hudVisible(this.running && (this.cfg.debug || this.cfg.showFps));
+    if (changed.has('showWarnings') && !this.cfg.showWarnings) this.notices.hideWarnings();
+    if (changed.has('showWatermark') && !this.cfg.showWatermark) this.notices.watermark.style.display = 'none';
+    if (changed.has('subtitleOverlay')) this.layoutOverlay(null);
+    if (has(PRESENT_KEYS)) this.redrawPaused();
+  }
+
+  // A paused video delivers no frames, so a new look would not show until playback resumed.
+  redrawPaused() {
+    const epoch = this.epoch, presenter = this.presenter;
+    presenter?.ready?.then(() => {
+      if (!this.running || epoch !== this.epoch || presenter !== this.presenter) return;
+      if (!this.video?.paused || !this.needsCanvas() || !this.stream || !this.source) return;
+      const slot = this.stream.nextInput(this.inUse());
+      if (slot < 0) return;
+      this.source.write(slot, this.video);
+      this.present(this.stream.inputTexture(slot), performance.now(), { source: slot });
+    });
+  }
+
+  onFullscreenChange() {
+    if (this.pacer) this.pacer.modeChange(performance.now());
+    this.poolDims = null;
+    this.nextUiAt = 0;
+  }
+
+  // ---------- device loss ----------
+  async onDeviceLost(backend, info) {
+    if (this.backend !== backend) return;
+    log('device lost', info?.reason || 'unknown', info?.message || '');
+    const video = this.video, wasRunning = this.running;
+    this.running = false;
+    this.cancelLoops();
+    clearTimeout(this.tuneTimer);
+    this.freeStream();
+    try { this.presenter?.destroy(); } catch { /* gone */ }
+    try { this.upscaler?.destroy(); } catch { /* gone */ }
+    try { backend.free(); } catch { /* gone */ }
+    this.presenter = null;
+    this.upscaler = null;
+    this.pacer = null;
+    this.pacerKey = '';
+    this.recording = false;
+    this.backend = null;
+    this.overlay.hideInstant();
+    if (!wasRunning || !video?.isConnected || this.recovering) { this.hooks.onStateChange(false); return; }
+    this.recovering = true;
+    this.notices.showCritical('Framegen: 检测到 GPU 重置，正在恢复');
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await this.ensureBackend();
+          await this.start(video);
+          if (this.running) { this.notices.advise('GPU 连接已恢复', 3500); return; }
+        } catch (e) {
+          log('recovery attempt failed', e);
+        }
+      }
+      this.notices.showCritical('Framegen: GPU 恢复失败，请刷新本页面');
+      this.hooks.onStateChange(false);
+    } finally {
+      this.recovering = false;
+    }
+  }
+
+  // ---------- readouts ----------
+  report() {
+    try { return this.pacer ? this.pacer.report() : null; } catch { return null; }
+  }
+
+  rateLabel() {
+    const c = this.cfg;
+    if (c.factor === 'auto') return c.fpsLimit !== null ? `自动 · 上限 ${Number(c.fpsLimit.toFixed(2))} FPS` : '自动';
+    if (c.factor === 'hz') return '匹配刷新率';
+    if (c.factor === 'target') return `自定义 ${Number(c.targetFps.toFixed(2))} FPS`;
+    return `${c.factor}× 源帧率`;
+  }
+
+  rateState(r) {
+    const label = this.rateLabel();
+    const plan = r?.plan;
+    if (!plan || plan.state === 'factor') return label;
+    const hz = plan.output_hz ? ` (~${Number(plan.output_hz.toFixed(2))} FPS)` : '';
+    const stateText = { measuring: '测量中', no_two_x_gpu: 'GPU 达不到 2 倍', no_two_x_display: '刷新率达不到 2 倍', invalid_target: '目标无效' };
+    const clampText = { display: '受显示器限制', minimum: '受 2 倍下限限制', runtime: '受调度器限制' };
+    if (plan.state === 'measuring') return `${label} · 测量中`;
+    if (!plan.interpolation_allowed) return `${label} · ${stateText[plan.state] || plan.warning || plan.state.replace(/_/g, ' ')}`;
+    if (plan.clamp) return `${label}${hz} · ${clampText[plan.clamp] || plan.clamp.replace(/_/g, ' ')}`;
+    return `${label}${hz}`;
+  }
+
+  // The plate the viewer can act on, or null: a rate capped by the display, the 2x floor or the scheduler is the
+  // planner doing its job and stays in the status line.
+  warningText(r) {
+    const c = this.cfg;
+    if (!c.fg || !r) return null;
+    const presents = Math.max(1, this.stats.fpsWin.length);
+    const dropping = (this.stats.dropWin.length / 2) / presents > 0.12;
+    const fixed = typeof c.factor === 'number';
+    if (fixed && dropping) return '正在丢帧：请降低输出帧率或画质，或改用自动';
+    const plan = r.plan;
+    if (c.factor === 'auto' && plan?.state === 'no_two_x_gpu') return 'GPU 连 2 倍都跑不动：请降低画质';
+    if (plan?.warning && !['measuring', 'factor'].includes(plan.state)
+        && !['display', 'minimum', 'runtime'].includes(plan.clamp)) return plan.warning;
+    if (fixed && this.stats.factor > 1 && this.stats.factor < c.factor) return `当前画质下 GPU 只能稳住 ${this.stats.factor}×，达不到 ${c.factor}×`;
+    return null;
+  }
+
+  hudText() {
+    const r = this.report();
+    const fps = this.stats.fpsWin.length;
+    const v = this.video;
+    const mid = r ? r.mid_cost_ms : 0;
+    if (!this.cfg.debug) return `补帧 ${fps}fps · ${this.rateLabel()} · ${mid.toFixed(0)}ms`;
+    if (!r) return `补帧 ${fps}fps`;
+    const srcHz = r.source_hz ? r.source_hz.toFixed(0) : '?';
+    return [
+      `${v.videoWidth}x${v.videoHeight}@${srcHz} → ${fps}fps ×${this.stats.factor} (${this.rateLabel()})`,
+      `预处理 ${r.pair_cost_ms.toFixed(1)} + 中间帧 ${mid.toFixed(1)}ms@${this.resLabel()} · 呈现 ${r.present_cost_ms.toFixed(1)}`,
+      `缓冲 ${r.delay_ms.toFixed(0)} · 显示器 ${r.display.display_hz}Hz · 延迟 ${r.late_avg_ms.toFixed(1)}`,
+      `丢帧 ${this.stats.drops} (${r.pressure.toFixed(1)}) · 惩罚 ${r.penalty}+${r.strain_penalty}`,
+      `截断 ${r.counters.cuts} 保持 ${r.counters.holds} · 运动 ${r.motion_avg.toFixed(0)} · 队列 ${r.queued}`,
+      `${this.backend.class} · 池 ${this.spec?.width}x${this.spec?.height}${this.spec?.video ? ' 视频模式' : ''}`,
+    ].join('  ·  ');
+  }
+
+  statusLines() {
+    const c = this.cfg;
+    const r = this.report();
+    const video = this.video || this.hooks.candidateVideo();
+    const srNeeded = !this.spec || Upscaler.needed(this.spec.width, this.spec.height, this.overlay.width, this.overlay.height);
+    const srState = c.sr ? (!this.backend?.f16 && this.backend ? '不可用（无 f16）' : !this.upscaler?.ready ? '加载中' : srNeeded ? '开 ×2' : '已就绪，此尺寸无需超分') : '关';
+    const lines = [
+      `GPU: ${this.sys.gpu}${this.sys.integrated ? ' ⚠ 核显' : ''}`,
+      `引擎: ${this.backend ? this.backend.class : (this.blocked ? '不可用 (' + this.blocked + ')' : '未加载')}`,
+      `补帧: ${c.fg ? '开' : '关'} · 超分: ${srState}`,
+      `源: ${video?.videoWidth ? `${video.videoWidth}×${video.videoHeight}` : '未知'}`,
+      `输出帧率: ${this.rateState(r)}`,
+      `HDR: ${!this.sys.hdrOk ? '显示器不支持 HDR' : (c.hdr ? (this.sys.hdrOn ? '开' : '失败，SDR') : '关')}`,
+      `锐度: ${c.sharpness === 0 ? '关' : c.sharpness}`,
+      `状态: ${this.running ? '运行中' : '已停止'}`,
+    ];
+    if (this.running && r) {
+      const pool = this.spec ? this.spec.width * this.spec.height * 4 * (this.stream?.report().inputs + this.stream?.report().outputs) / 1048576 : 0;
+      lines.push(
+        `输出: ${this.stats.fpsWin.length}fps · 倍率 ×${this.stats.factor}`,
+        `显示器: ${r.display.display_hz}Hz · 源: ${r.source_hz ? r.source_hz.toFixed(2) : '?'}fps`,
+        `预处理: ${r.pair_cost_ms.toFixed(1)}ms · 中间帧: ${r.mid_cost_ms.toFixed(1)}ms @ ${this.resLabel()} · 呈现: ${r.present_cost_ms.toFixed(1)}ms`,
+        `延迟: ${r.delay_ms.toFixed(0)}ms · 丢帧: ${this.stats.drops} · 队列: ${r.queued}`,
+        `显存池: ~${pool.toFixed(0)}MB${this.spec?.video ? ' · 视频模式（前瞻）' : ''}`);
+    }
+    return lines;
+  }
+
+  status() {
+    const r = this.report();
+    return {
+      running: this.running,
+      gpu: this.sys.gpu, integrated: this.sys.integrated, f16: this.sys.f16,
+      engine: this.backend ? this.backend.class : null, blocked: this.blocked,
+      fps: this.stats.fpsWin.length, factor: this.stats.factor,
+      midMs: r ? +r.mid_cost_ms.toFixed(1) : 0, pairMs: r ? +r.pair_cost_ms.toFixed(1) : 0,
+      drops: this.stats.drops, res: this.activeRes(),
+      rateLabel: this.rateLabel(), rateState: this.rateState(r),
+      presentationMode: this.needsCanvas() ? 'canvas' : 'native',
+      pool: this.spec ? { width: this.spec.width, height: this.spec.height, video: this.spec.video } : null,
+      pacer: r,
+    };
+  }
+}

@@ -1,0 +1,12 @@
+# Chrome 加载扩展时生成的索引缓存
+_metadata/
+
+# 打包产物
+*.zip
+*.crx
+*.pem
+
+# 系统文件
+Thumbs.db
+desktop.ini
+.DS_Store

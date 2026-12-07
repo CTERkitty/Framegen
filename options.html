@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Framegen 设置</title>
+  <link rel="stylesheet" href="options.css">
+  <script defer src="profile-store.js"></script>
+  <script defer src="options.js"></script>
+</head>
+<body>
+  <header class="app-bar">
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <strong>Framegen</strong>
+      <h1>高级设置</h1>
+      <span class="version">v1.8.5.1</span>
+    </div>
+    <div class="header-actions">
+      <div id="runtimeStatus" class="runtime-status" role="status" aria-live="polite">正在加载设置…</div>
+      <a class="icon-link" href="https://github.com/CTERkitty/Framegen"
+        target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 上打开 Framegen">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="currentColor" d="M12 .7a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.56v-2.23c-3.23.7-3.91-1.37-3.91-1.37-.53-1.35-1.29-1.71-1.29-1.71-1.05-.72.08-.71.08-.71 1.17.08 1.78 1.2 1.78 1.2 1.04 1.78 2.72 1.27 3.39.97.1-.75.4-1.27.74-1.56-2.58-.29-5.29-1.29-5.29-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.48.11-3.08 0 0 .96-.31 3.16 1.18A10.9 10.9 0 0 1 12 6.1c.98 0 1.95.13 2.86.38 2.2-1.49 3.16-1.18 3.16-1.18.63 1.6.23 2.79.11 3.08.74.8 1.18 1.83 1.18 3.08 0 4.4-2.72 5.38-5.3 5.67.42.36.79 1.07.79 2.16v3.26c0 .31.21.68.8.56A11.5 11.5 0 0 0 12 .7Z"/>
+        </svg>
+      </a>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <main class="workspace">
+      <div class="profile-toolbar">
+        <label for="profileSelect">配置</label>
+        <select id="profileSelect" aria-describedby="runtimeStatus"></select>
+        <div class="profile-actions" aria-label="配置操作">
+          <button id="newProfile" class="button" type="button">新建配置</button>
+          <button id="duplicateProfile" class="button button-quiet" type="button">复制</button>
+          <button id="renameProfile" class="button button-quiet" type="button">重命名</button>
+          <button id="deleteProfile" class="button button-danger" type="button">删除</button>
+        </div>
+      </div>
+
+      <form id="settingsForm" novalidate>
+        <section class="settings-section" aria-labelledby="interpolationHeading">
+          <div class="section-heading">
+            <h2 id="interpolationHeading">补帧</h2>
+            <p>输出节奏、模型和内部渲染开销。</p>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="fg">补帧</label>
+              <p id="fgHint">在视频播放时生成中间帧。</p>
+            </div>
+            <input id="fg" name="fg" class="switch" type="checkbox" aria-describedby="fgHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="autoStart">自动开始</label>
+              <p id="autoStartHint">播放中的视频低于上限时自动开启补帧。会先等 5 秒并重新检测帧率，所以先播低帧率预告片的页面不会被误处理。</p>
+            </div>
+            <input id="autoStart" name="autoStart" class="switch" type="checkbox" aria-describedby="autoStartHint">
+          </div>
+
+          <div id="autoStartFpsRow" class="setting-row">
+            <div class="setting-copy">
+              <label for="autoStartMaxFps">自动开始上限</label>
+              <p id="autoStartMaxFpsHint">原生帧率低于此值才自动补帧，高帧率视频保持不变。</p>
+            </div>
+            <input id="autoStartMaxFps" name="autoStartMaxFps" class="number-input" type="number"
+              min="10" max="240" step="1" inputmode="numeric" aria-describedby="autoStartMaxFpsHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="factor">输出帧率</label>
+              <p id="factorHint">把源帧率翻倍、跟随显示器刷新率，或指定一个帧率。</p>
+            </div>
+            <select id="factor" name="factor" aria-describedby="factorHint">
+              <option value="native">原生 ×2</option>
+              <option value="auto">自动</option>
+              <option value="hz">匹配刷新率</option>
+              <option value="target">自定义帧率</option>
+              <option value="2">源帧率 ×2</option>
+              <option value="3">源帧率 ×3</option>
+              <option value="4">源帧率 ×4</option>
+              <option value="5">源帧率 ×5</option>
+              <option value="6">源帧率 ×6</option>
+            </select>
+          </div>
+
+          <div id="targetFpsRow" class="setting-row" hidden>
+            <div class="setting-copy">
+              <label for="targetFps">自定义帧率</label>
+              <p id="targetFpsHint">请求 2–1000 FPS。实际结果至少为源帧率的 2 倍，并受显示器和 GPU 上限约束。</p>
+            </div>
+            <input id="targetFps" name="targetFps" class="number-input" type="number"
+              min="2" max="1000" step="0.01" inputmode="decimal" aria-describedby="targetFpsHint">
+          </div>
+
+          <div id="fpsLimitRow" class="setting-row setting-row-range" hidden>
+            <div class="setting-copy">
+              <label for="fpsLimit">帧率上限</label>
+              <p id="fpsLimitHint">选择一个常见上限。自动模式可能为了流畅而跑得更低。</p>
+            </div>
+            <div class="range-control">
+              <span id="fpsLimitValue" class="range-value">不限</span>
+              <input id="fpsLimit" name="fpsLimit" type="range" min="0" max="17"
+                step="1" value="17" aria-label="帧率上限" aria-valuetext="不限"
+                aria-describedby="fpsLimitHint fpsLimitValue">
+              <span id="fpsLimitScale" class="range-scale" aria-hidden="true"></span>
+            </div>
+          </div>
+
+          <div id="fillDisplayRow" class="setting-row" hidden>
+            <div class="setting-copy">
+              <label for="fillDisplay">完整刷新率</label>
+              <p id="fillDisplayHint">用实测的显示器刷新率，而不是它的 97%。帧的调度不会快于屏幕。</p>
+            </div>
+            <input id="fillDisplay" name="fillDisplay" class="switch" type="checkbox" aria-describedby="fillDisplayHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="res">画质</label>
+              <p id="resHint">内部补帧分辨率。不会超过视频本身的分辨率（1080p 的片源即使选 1440p 也按 1080p 补帧）。越高越吃 GPU 时间。</p>
+            </div>
+            <select id="res" name="res" aria-describedby="resHint">
+              <option value="288">低功耗 · 288p</option>
+              <option value="360">高效 · 360p</option>
+              <option value="480">均衡 · 480p</option>
+              <option value="720">高 · 720p</option>
+              <option value="1080">极致 · 1080p</option>
+              <option value="1440">极限 · 1440p</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="model">模型</label>
+              <p id="modelHint">FlyHigh 是新引擎：运动与场景处理更好。v7 small 是更轻的 WebGPU 模型。</p>
+            </div>
+            <select id="model" name="model" aria-describedby="modelHint">
+              <option value="flyhigh">FlyHigh · 新引擎</option>
+              <option value="v7s">v7 small · WebGPU</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="flowUpsample">光流放大</label>
+              <p id="flowUpsampleHint">运动场在模型分辨率之上如何放大。边缘导向最锐利；双线性可消除边缘导向的拉伸纹；门控保留边缘引导，但在细线上回退到双线性。</p>
+            </div>
+            <select id="flowUpsample" name="flowUpsample" aria-describedby="flowUpsampleHint">
+              <option value="edge">边缘导向 · 默认</option>
+              <option value="gate">门控 · 细线更稳</option>
+              <option value="bilinear">双线性 · 无边缘导向</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="settings-section" aria-labelledby="processingHeading">
+          <div class="section-heading">
+            <h2 id="processingHeading">增强</h2>
+            <p>可选的图像处理和针对特定场景的保护。</p>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="sr">超分</label>
+              <p id="srHint">对生成的帧做 2 倍神经网络超分；关闭补帧时则直接作用于视频。</p>
+            </div>
+            <input id="sr" name="sr" class="switch" type="checkbox" aria-describedby="srHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="srWithFg">补帧时超分</label>
+              <p id="srWithFgHint">每次补帧时都保持神经超分运行，即使上面的"超分"开关是关的。</p>
+            </div>
+            <input id="srWithFg" name="srWithFg" class="switch" type="checkbox" aria-describedby="srWithFgHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="hdr">HDR</label>
+              <p id="hdrHint">在兼容的 HDR 显示器上扩展亮度。</p>
+            </div>
+            <input id="hdr" name="hdr" class="switch" type="checkbox" aria-describedby="hdrHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="sharpness">锐度</label>
+              <p id="sharpnessHint">WebGPU 画布上的边缘增强。过高会产生光晕。</p>
+            </div>
+            <select id="sharpness" name="sharpness" aria-describedby="sharpnessHint">
+              <option value="0">关闭</option>
+              <option value="1">低</option>
+              <option value="2">中</option>
+              <option value="3">高</option>
+            </select>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="anime">动画模式</label>
+              <p id="animeHint">动画重复同一源帧时减少伪影。</p>
+            </div>
+            <input id="anime" name="anime" class="switch" type="checkbox" aria-describedby="animeHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="guard">字幕保护</label>
+              <p id="guardHint">保护静态文字和字幕，避免补帧把它们拉扭曲。</p>
+            </div>
+            <input id="guard" name="guard" class="switch" type="checkbox" aria-describedby="guardHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="periodicRepair">重复纹理修复</label>
+              <p id="periodicRepairHint">仅 FlyHigh：修复补帧时容易撕裂的栅栏、栏杆和窗格类重复纹理。</p>
+            </div>
+            <input id="periodicRepair" name="periodicRepair" class="switch" type="checkbox" aria-describedby="periodicRepairHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="cadenceSmoothing">动画节奏平滑</label>
+              <p id="cadenceSmoothingHint">仅 FlyHigh，实验性：平滑动画中不均匀的源节奏，而不是原样重复。</p>
+            </div>
+            <input id="cadenceSmoothing" name="cadenceSmoothing" class="switch" type="checkbox" aria-describedby="cadenceSmoothingHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="renderCubic">双三次边缘</label>
+              <p id="renderCubicHint">仅 FlyHigh：用双三次滤波采样，直线边缘更锐利，细颗粒略柔。</p>
+            </div>
+            <input id="renderCubic" name="renderCubic" class="switch" type="checkbox" aria-describedby="renderCubicHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="motionAdaptive">运动自适应自动</label>
+              <p id="motionAdaptiveHint">仅 FlyHigh：自动模式下，画面平缓时降低输出帧率，快速场景再升回去。</p>
+            </div>
+            <input id="motionAdaptive" name="motionAdaptive" class="switch" type="checkbox" aria-describedby="motionAdaptiveHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="limitToDisplay">限制到刷新率</label>
+              <p id="limitToDisplayHint">仅 FlyHigh：请求的帧数不会超过显示器能呈现的上限。</p>
+            </div>
+            <input id="limitToDisplay" name="limitToDisplay" class="switch" type="checkbox" aria-describedby="limitToDisplayHint">
+          </div>
+        </section>
+
+        <section class="settings-section" aria-labelledby="playerHeading">
+          <div class="section-heading">
+            <h2 id="playerHeading">播放器</h2>
+            <p>叠加在视频上的控件和诊断信息。</p>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="hoverReveal">悬停显示控件</label>
+              <p id="hoverRevealHint">鼠标移到视频上时显示 Framegen 控件。</p>
+            </div>
+            <input id="hoverReveal" name="hoverReveal" class="switch" type="checkbox" aria-describedby="hoverRevealHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="showBar">播放条</label>
+              <p id="showBarHint">在视频上显示 Framegen 自己的播放、进度和音量条。</p>
+            </div>
+            <input id="showBar" name="showBar" class="switch" type="checkbox" aria-describedby="showBarHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="showFps">帧率显示</label>
+              <p id="showFpsHint">在播放器叠加层显示输出帧率。</p>
+            </div>
+            <input id="showFps" name="showFps" class="switch" type="checkbox" aria-describedby="showFpsHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="subtitleOverlay">字幕叠加</label>
+              <p id="subtitleOverlayHint">当播放器暴露文字轨道或可检测的字幕层时，让字幕保持在生成的帧之上。</p>
+            </div>
+            <input id="subtitleOverlay" name="subtitleOverlay" class="switch" type="checkbox" aria-describedby="subtitleOverlayHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="showWatermark">水印</label>
+              <p id="showWatermarkHint">补帧运行时显示 Framegen 标记。</p>
+            </div>
+            <input id="showWatermark" name="showWatermark" class="switch" type="checkbox" aria-describedby="showWatermarkHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="showWarnings">警告提示</label>
+              <p id="showWarningsHint">显示非关键的提示。错误信息始终可见。</p>
+            </div>
+            <input id="showWarnings" name="showWarnings" class="switch" type="checkbox" aria-describedby="showWarningsHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="compare">对比</label>
+              <p id="compareHint">显示原画与处理后的分屏对比。</p>
+            </div>
+            <input id="compare" name="compare" class="switch" type="checkbox" aria-describedby="compareHint">
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="debug">调试信息</label>
+              <p id="debugHint">显示处理边框和详细运行数据。</p>
+            </div>
+            <input id="debug" name="debug" class="switch" type="checkbox" aria-describedby="debugHint">
+          </div>
+        </section>
+      </form>
+
+      <div class="action-bar">
+        <strong id="editState" role="status" aria-live="polite">已是最新</strong>
+        <div class="action-buttons">
+          <button id="resetDraft" class="button button-quiet" type="button">重置</button>
+          <button id="saveProfile" class="button button-secondary" type="button">保存配置</button>
+          <button id="applySettings" class="button button-primary" type="button">应用</button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="profileDialog" aria-labelledby="profileDialogTitle">
+    <form id="profileDialogForm" method="dialog">
+      <h2 id="profileDialogTitle">新建配置</h2>
+      <label for="profileName">配置名称</label>
+      <input id="profileName" name="profileName" type="text" maxlength="48" autocomplete="off" required>
+      <div class="dialog-actions">
+        <button class="button button-quiet" value="cancel" type="button" data-close-dialog>取消</button>
+        <button id="confirmProfile" class="button button-primary" value="default" type="submit">创建</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="deleteDialog" aria-labelledby="deleteDialogTitle">
+    <form method="dialog">
+      <h2 id="deleteDialogTitle">删除配置？</h2>
+      <p id="deleteDialogCopy">这个配置会被移除。当前视频设置保持不变。</p>
+      <div class="dialog-actions">
+        <button id="cancelDelete" class="button button-quiet" value="cancel" type="button" data-close-dialog>取消</button>
+        <button id="confirmDelete" class="button button-danger-solid" value="default" type="submit">删除</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
