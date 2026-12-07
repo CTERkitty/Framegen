@@ -52,7 +52,7 @@
     autoStart: true,
     autoStartMaxFps: AUTO_START_FPS_DEFAULT,
     cadenceSmoothing: false,
-    periodicRepair: true,
+    periodicRepair: false,
     renderCubic: true,
     motionAdaptive: false,
     limitToDisplay: true,

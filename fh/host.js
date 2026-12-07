@@ -22,7 +22,7 @@ export function createHost({ getCfg, candidateVideo, splitX, version, ui }) {
     settingsCfg.model = c.model;
     settingsCfg.anime = !!c.anime;
     settingsCfg.guard = c.guard !== false;
-    settingsCfg.periodicRepair = c.periodicRepair !== false;
+    settingsCfg.periodicRepair = c.periodicRepair === true;
     settingsCfg.cadenceSmoothing = c.cadenceSmoothing === true;
     settingsCfg.renderCubic = c.renderCubic === true;
     settingsCfg.motionAdaptive = c.motionAdaptive !== false;

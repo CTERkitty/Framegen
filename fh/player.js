@@ -161,14 +161,14 @@ export class Player {
   // ---------- the stream and the pacer ----------
   repairLevel() {
     const c = this.cfg;
-    return c.periodicRepair === false ? 0 : c.anime ? 2 : 1;
+    return c.periodicRepair === true ? (c.anime ? 2 : 1) : 0;
   }
 
   // Video mode: one source frame of lookahead and cadence re-timing of drawings held on 2s; anime with cadence
   // smoothing and repair on.
   videoMode() {
     const c = this.cfg;
-    return !!(c.anime && c.cadenceSmoothing && c.periodicRepair !== false);
+    return !!(c.anime && c.cadenceSmoothing);
   }
 
   // A rung above the source's own pixels only interpolates detail the video never had: cap the internal

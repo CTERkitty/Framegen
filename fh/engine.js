@@ -118,7 +118,7 @@ export class EngineBackend {
   sessionOptions(spec) {
     const [rw, rh] = SIZES[spec.res] || SIZES[480];
     const iw = Math.min(rw, spec.width), ih = Math.min(rh, spec.height);
-    const fast = !spec.video && (iw < spec.width || ih < spec.height);
+    const fast = iw < spec.width || ih < spec.height;
     return {
       width: spec.width,
       height: spec.height,
@@ -138,8 +138,8 @@ export class EngineBackend {
 
   streamOptions(spec) {
     return {
-      mode: spec.video ? 'video' : 'realtime',
-      cadence: spec.video,
+      mode: 'realtime',
+      cadence: false,
       sceneCut: { threshold: SCENE_CUT },
       heldFrames: spec.anime ? HELD_FRAMES : null,
       inputs: INPUT_SLOTS,

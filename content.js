@@ -55,7 +55,7 @@
     fg: true, sr: false, srWithFg: true, hdr: false, sharpness: 0, showFps: true, showWatermark: false, showWarnings: true, subtitleOverlay: true, guard: true, fillDisplay: false, model: 'flyhigh',
     flyhighReady: false,
     flowUpsample: 'edge', autoStart: true, autoStartMaxFps: AUTO_START_FPS_DEFAULT,
-    cadenceSmoothing: false, periodicRepair: true, renderCubic: true, motionAdaptive: false, limitToDisplay: true };
+    cadenceSmoothing: false, periodicRepair: false, renderCubic: true, motionAdaptive: false, limitToDisplay: true };
   function sanitizeCfg() {
     const legacyTarget = cfg.factor === 'fps60' ? 60 : cfg.factor === 'fps120' ? 120 : null;
     cfg.factor = Cadence.sanitizeOutputRate(cfg.factor);
@@ -76,7 +76,7 @@
     cfg.fillDisplay = !!cfg.fillDisplay;
     cfg.flyhighReady = !!cfg.flyhighReady;
     cfg.cadenceSmoothing = cfg.cadenceSmoothing === true;
-    cfg.periodicRepair = cfg.periodicRepair !== false;
+    cfg.periodicRepair = cfg.periodicRepair === true;
     cfg.renderCubic = cfg.renderCubic === true;
     cfg.motionAdaptive = cfg.motionAdaptive !== false;
     cfg.limitToDisplay = cfg.limitToDisplay !== false;
@@ -638,7 +638,7 @@
     const autoStart = panel.querySelector('#fcAutoStart');
     if (autoStart) autoStart.checked = cfg.autoStart !== false;
     syncAutoStartFpsSelect();
-    panel.querySelector('#fcPeriodicRepair').checked = cfg.periodicRepair !== false;
+    panel.querySelector('#fcPeriodicRepair').checked = cfg.periodicRepair === true;
     panel.querySelector('#fcCadenceSmoothing').checked = cfg.cadenceSmoothing === true;
     panel.querySelector('#fcRenderCubic').checked = cfg.renderCubic === true;
     panel.querySelector('#fcMotionAdaptive').checked = cfg.motionAdaptive !== false;
@@ -5385,7 +5385,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
   // frame gets the message; the RUNNING frame answers instantly, a frame that merely
   // has a video answers after 120ms, video-less frames after 250ms - first response
   // wins, so the most relevant frame speaks for the tab.
-  const VERSION = '1.8.5.5';
+  const VERSION = '1.8.5.6';
   try {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg && msg.type === 'fcStatus') {
