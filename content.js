@@ -52,7 +52,7 @@
   }
   function autoStartFpsLimit() { return sanitizeAutoStartFps(cfg.autoStartMaxFps); }
   const cfg = { factor: 'native', targetFps: 120, fpsLimit: null, anime: true, debug: false, res: 480, hoverReveal: true, showBar: false, compare: false,
-    fg: true, sr: false, srWithFg: true, hdr: false, sharpness: 0, showFps: true, showWatermark: false, showWarnings: false, subtitleOverlay: true, guard: true, fillDisplay: false, model: 'flyhigh',
+    fg: true, sr: false, srWithFg: true, hdr: false, sharpness: 0, showFps: true, showWatermark: false, showWarnings: true, subtitleOverlay: true, guard: true, fillDisplay: false, model: 'flyhigh',
     flyhighReady: false,
     flowUpsample: 'edge', autoStart: true, autoStartMaxFps: AUTO_START_FPS_DEFAULT,
     cadenceSmoothing: false, periodicRepair: true, renderCubic: true, motionAdaptive: false, limitToDisplay: true };
@@ -5385,7 +5385,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
   // frame gets the message; the RUNNING frame answers instantly, a frame that merely
   // has a video answers after 120ms, video-less frames after 250ms - first response
   // wins, so the most relevant frame speaks for the tab.
-  const VERSION = '1.8.5.4';
+  const VERSION = '1.8.5.5';
   try {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg && msg.type === 'fcStatus') {

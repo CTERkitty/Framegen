@@ -43,7 +43,7 @@
     sharpness: 0,
     showFps: true,
     showWatermark: false,
-    showWarnings: false,
+    showWarnings: true,
     subtitleOverlay: true,
     guard: true,
     fillDisplay: false,
