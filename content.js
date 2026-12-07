@@ -145,6 +145,7 @@
       if (incomingFpsLimit !== undefined && incomingFpsLimit !== cfg.fpsLimit) {
         chrome.storage.local.set({ fpsLimit: cfg.fpsLimit });
       }
+      if (Object.hasOwn(ch, 'debug')) FgLog.setVerbose(!!cfg.debug);
       if (Object.hasOwn(ch, 'showFps')) syncHudVisibility();
       if (Object.hasOwn(ch, 'showWarnings') && !cfg.showWarnings) hideWarnings();
       if (Object.hasOwn(ch, 'showBar') && !cfg.showBar && bar) {
@@ -1225,12 +1226,81 @@
     outputRatePlanKey = `${nextIdentity.state}:${nextIdentity.clampReason || ''}`;
     return plan;
   }
+  // ---------- shared logger ----------
+  // One ring buffer for the whole extension: installed here so the fh/* modules reuse it through
+  // globalThis.FramegenLog and one bug-report export covers both sides. A disabled level costs a single
+  // comparison; the message is formatted only when the entry is kept; info is not mirrored to the console
+  // unless debug is on (a console write per frame is real work).
+  const FgLog = (() => {
+    const CAPACITY = 400;
+    const entries = new Array(CAPACITY);
+    let head = 0, size = 0, seq = 0, verbose = false;
+    const errors = [];
+    const text = part => {
+      if (typeof part === 'string') return part;
+      if (part instanceof Error) return part.stack || part.message;
+      if (part === null || part === undefined) return String(part);
+      try { return JSON.stringify(part); } catch { return String(part); }
+    };
+    const format = parts => {
+      if (parts.length === 1) return text(parts[0]);
+      let out = '';
+      for (let i = 0; i < parts.length; i++) out += (i ? ' ' : '') + text(parts[i]);
+      return out;
+    };
+    const record = (level, parts, mirror) => {
+      const entry = { t: Date.now(), s: ++seq, lv: level, msg: format(parts) };
+      entries[head] = entry;
+      head = (head + 1) % CAPACITY;
+      if (size < CAPACITY) size++;
+      if (mirror) {
+        const fn = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
+        fn('[framegen]', ...parts);
+      }
+      if (level === 'error' || level === 'warn') {
+        if (errors.length < 100) errors.push({ atMs: performance.now(), message: entry.msg });
+      }
+    };
+    return {
+      log: (...p) => {
+        // an Error argument is a problem, not a trace: record and mirror it as one
+        const bad = p.some(v => v instanceof Error);
+        record(bad ? 'error' : 'info', p, verbose || bad);
+      },
+      warn: (...p) => record('warn', p, true),
+      errorLog: (...p) => record('error', p, true),
+      debug: (...p) => { if (verbose) record('debug', p, true); },
+      setVerbose: on => { verbose = !!on; },
+      isVerbose: () => verbose,
+      errors,
+      count: () => size,
+      clear: () => { head = 0; size = 0; seq = 0; errors.length = 0; },
+      exportText: env => {
+        const lines = ['# Framegen \u8bca\u65ad\u62a5\u544a', '# \u751f\u6210\u65f6\u95f4: ' + new Date().toISOString(), ''];
+        const source = env || {};
+        for (const k of Object.keys(source)) lines.push(k + ': ' + text(source[k]));
+        lines.push('', '# \u65e5\u5fd7\uff08\u6700\u8fd1 ' + size + ' \u6761\uff0c\u7d2f\u8ba1 ' + seq + ' \u6761\uff09');
+        if (!size) lines.push('(\u65e0)');
+        const start = size < CAPACITY ? 0 : head;
+        for (let i = 0; i < size; i++) {
+          const e = entries[(start + i) % CAPACITY];
+          lines.push(new Date(e.t).toISOString().slice(11, 23) + ' [' + e.lv + '] ' + e.msg);
+        }
+        return lines.join('\n');
+      },
+    };
+  })();
+  globalThis.FramegenLog = FgLog;
+  // debug mode keeps the detailed entries and mirrors everything to the console
+  FgLog.setVerbose(!!cfg.debug);
+
   const log = (...a) => {
-    console.log('[framegen]', ...a);
+    FgLog.log(...a);
     if (!PRODUCT_BENCH) return;
+    // the product bench keeps its own list with a wider keyword net
     const message = a.map(v => v instanceof Error ? (v.stack || v.message) : String(v)).join(' ');
     if (a.some(v => v instanceof Error)
-        || /(^|\s)(error|failed|skipped|runT|prep|classify|decide|pump|fallback|lost)(\s|$)/i.test(message)) {
+        || /(^|\\s)(error|failed|skipped|runT|prep|classify|decide|pump|fallback|lost)(\\s|$)/i.test(message)) {
       if (benchSessionErrors.length < 100) benchSessionErrors.push({ atMs: performance.now(), message });
     }
   };
@@ -1604,6 +1674,41 @@
     return out;
   }
   window.__framegenDiagnostics = () => diagnosticSnapshot();
+
+  // ---------- bug report ----------
+  // One call collects what a report needs: the environment is sampled here, the log comes from the shared ring
+  // buffer (content side and engine side together). Text only - nothing is written to disk.
+  function buildReport() {
+    const v = videoEl;
+    const snap = (() => { try { return diagnosticSnapshot(); } catch { return null; } })();
+    const env = {
+      '扩展版本': VERSION,
+      '页面地址': location.href,
+      '浏览器': navigator.userAgent,
+      '显卡': sys.gpu || 'unknown',
+      '集成显卡': sys.integrated ? '是' : '否',
+      'fp16 支持': sys.f16 ? '是' : '否',
+      'WebGPU': navigator.gpu ? '可用' : '不可用',
+      '补帧引擎': flyHighHost ? 'FlyHigh' : (rt ? '内置运行时' : '未加载'),
+      '模型': cfg.model,
+      '画质档位': cfg.res + 'p',
+      '视频尺寸': v && v.videoWidth ? v.videoWidth + 'x' + v.videoHeight : '无',
+      '补帧状态': running ? '运行中' : '已停止',
+      '控制台详细输出': FgLog.isVerbose() ? '开' : '关',
+      '当前设置': JSON.stringify(cfg),
+      '运行诊断': JSON.stringify(snap),
+    };
+    return FgLog.exportText(env);
+  }
+
+  // Console helpers: __framegenReport() prints it, __framegenCopy() puts it on the clipboard.
+  window.__framegenReport = () => { const text = buildReport(); console.log(text); return text; };
+  window.__framegenCopy = async () => {
+    const text = buildReport();
+    try { await navigator.clipboard.writeText(text); return '诊断报告已复制（' + text.length + ' 字符）'; }
+    catch { console.log(text); return '剪贴板不可用，已打印到控制台'; }
+  };
+
 
   // Chrome on Windows IGNORES powerPreference (crbug.com/369219127): on dual-GPU
   // machines we get whatever GPU Chrome runs on. Detect integrated ones and tell
@@ -4986,6 +5091,13 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
         <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
           <path fill="currentColor" d="m6 3 5 5-5 5-1.2-1.2L8.6 8 4.8 4.2 6 3Z"/>
         </svg>
+      </button>
+      <button class="fc-open-settings" id="fcCopyReport" type="button">
+        <span>复制诊断报告</span>
+        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+          <path fill="currentColor" d="M6 2h6a2 2 0 0 1 2 2v6h-1.5V4.5H6.5V2Z"/>
+          <path fill="currentColor" d="M4 5h6a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 1.5a.5.5 0 0 0-.5.5v5a.5.5 0 0 0 .5.5h6a.5.5 0 0 0 .5-.5V7a.5.5 0 0 0-.5-.5H4Z"/>
+        </svg>
       </button>`;
     controlsClip.appendChild(panel);
     enhanceCustomSelects(panel);
@@ -4993,6 +5105,12 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
     syncPanel();
     loadPanelProfiles().catch(e => log('profiles', e));
     panel.querySelector('#fcOpenSettings').onclick = openAdvancedSettings;
+    panel.querySelector('#fcCopyReport').onclick = async event => {
+      const label = event.currentTarget.querySelector('span');
+      const original = label.textContent;
+      label.textContent = await window.__framegenCopy();
+      setTimeout(() => { label.textContent = original; }, 2400);
+    };
     panel.querySelector('#fcProfile').onchange = async event => {
       const select = event.currentTarget;
       select.disabled = true;
@@ -5385,7 +5503,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
   // frame gets the message; the RUNNING frame answers instantly, a frame that merely
   // has a video answers after 120ms, video-less frames after 250ms - first response
   // wins, so the most relevant frame speaks for the tab.
-  const VERSION = '1.8.5.6';
+  const VERSION = '1.8.5.7';
   try {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg && msg.type === 'fcStatus') {

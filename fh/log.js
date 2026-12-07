@@ -1,11 +1,16 @@
-// Console logging with the prefix every message carries, and the error list the bench bridge reports.
-export const errors = [];
+// The content script installs the shared logger on globalThis before any module loads, so every module logs into
+// the same ring buffer the bug-report export reads. The fallbacks keep this import usable outside a page.
+const shared = globalThis.FramegenLog;
 
-export function log(...parts) {
-  console.log('[framegen]', ...parts);
-  const message = parts.map(v => v instanceof Error ? (v.stack || v.message) : String(v)).join(' ');
-  if (parts.some(v => v instanceof Error)
-      || /(^|\s)(error|failed|skipped|lost|unavailable)(\s|$)/i.test(message)) {
-    if (errors.length < 100) errors.push({ atMs: performance.now(), message });
-  }
-}
+const noop = () => {};
+const toConsole = (...parts) => console.log('[framegen]', ...parts);
+
+export const log = shared ? shared.log : toConsole;
+export const warn = shared ? shared.warn : toConsole;
+export const errorLog = shared ? shared.errorLog : toConsole;
+export const debug = shared ? shared.debug : noop;
+export const errors = shared ? shared.errors : [];
+export const setVerbose = shared ? shared.setVerbose : noop;
+export const isVerbose = shared ? shared.isVerbose : () => false;
+export const exportText = shared ? shared.exportText : () => '';
+export const clear = shared ? shared.clear : noop;
