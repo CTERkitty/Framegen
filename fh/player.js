@@ -752,11 +752,14 @@ export class Player {
     }
   }
 
-  // The canvas is the picture the viewer actually sees, and it used to be capped at 1920x1080 whatever the quality
-  // setting was: on a 1440p screen the picture was drawn at 1080p and stretched, coming out softer than the source.
-  // The 1440p rung raises the cap to match the screen; lower rungs keep the FHD cap they always had.
+  // The canvas is the picture the viewer actually sees. It used to be capped at 1920x1080 whatever the settings
+  // were, so on anything above a 1080p screen the picture was drawn at 1080p and stretched, coming out softer than
+  // the source. The cap now sits at 4K and the real limit is the display itself: position() applies
+  // min(1, maxWidth / bw, maxHeight / bh), so a 1080p screen still draws at 1080p and costs nothing extra, while a
+  // 2K or 4K screen gets a canvas that matches it. The quality rung controls interpolation cost, not presentation
+  // size.
   canvasMax() {
-    return this.cfg.res >= 1440 ? [2560, 1440] : [1920, 1080];
+    return [3840, 2160];
   }
 
   layoutOverlay(rect) {
