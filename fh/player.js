@@ -752,8 +752,16 @@ export class Player {
     }
   }
 
+  // The canvas is the picture the viewer actually sees, and it used to be capped at 1920x1080 whatever the quality
+  // setting was: on a 1440p screen the picture was drawn at 1080p and stretched, coming out softer than the source.
+  // The 1440p rung raises the cap to match the screen; lower rungs keep the FHD cap they always had.
+  canvasMax() {
+    return this.cfg.res >= 1440 ? [2560, 1440] : [1920, 1080];
+  }
+
   layoutOverlay(rect) {
-    const changed = this.overlay.position(this.video, rect, { needsCanvas: this.needsCanvas(), debug: this.cfg.debug });
+    const [maxWidth, maxHeight] = this.canvasMax();
+    const changed = this.overlay.position(this.video, rect, { needsCanvas: this.needsCanvas(), debug: this.cfg.debug, maxWidth, maxHeight });
     if (changed && this.running) this.resetPipeline('canvas geometry', false);
     this.subtitles.sync({ active: this.cfg.subtitleOverlay && this.running && this.needsCanvas() && !!this.video,
       video: this.video, canvas: this.overlay.canvas, canvasVisible: this.overlay.fitSupported && this.overlay.visible });
