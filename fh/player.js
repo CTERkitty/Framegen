@@ -754,12 +754,13 @@ export class Player {
 
   // The canvas is the picture the viewer actually sees. It used to be capped at 1920x1080 whatever the settings
   // were, so on anything above a 1080p screen the picture was drawn at 1080p and stretched, coming out softer than
-  // the source. The cap now sits at 4K and the real limit is the display itself: position() applies
-  // min(1, maxWidth / bw, maxHeight / bh), so a 1080p screen still draws at 1080p and costs nothing extra, while a
-  // 2K or 4K screen gets a canvas that matches it. The quality rung controls interpolation cost, not presentation
-  // size.
+  // the source. The cap is now the screen's own size in device pixels, so any resolution and any aspect ratio -
+  // 16:9, 21:9, 4:3, a vertical feed - gets a canvas that matches it. position() still applies
+  // min(1, maxWidth / bw, maxHeight / bh), so the canvas never exceeds the area the picture is shown in and a small
+  // player costs nothing extra. The quality rung controls interpolation cost, not presentation size.
   canvasMax() {
-    return [3840, 2160];
+    const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+    return [Math.round((screen.width || 1920) * dpr), Math.round((screen.height || 1080) * dpr)];
   }
 
   layoutOverlay(rect) {
