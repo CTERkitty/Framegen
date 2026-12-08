@@ -2914,6 +2914,35 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
   const surfaceMix = (from, to, progress) => from + (to - from) * progress;
   const surfaceCoordinate = value => Number(value.toFixed(3));
 
+  // Apple-style continuous corners: a superellipse instead of a circular arc. An arc meets the straight edge with a
+  // sudden change of curvature, which reads as a kink; a superellipse eases into it. The curve is emitted as smooth
+  // cubics - a polyline showed visible faceting on small radii.
+  const SQUIRCLE_N = 2, SQUIRCLE_STEPS = 6;
+  // A superellipse reads smaller than an arc of the same nominal radius, so the corner is grown along both edges:
+  // the straight part of an edge stops further from the corner and the curve takes over earlier.
+  const SQUIRCLE_GROW = 2;
+  const grown = (corner, edge) => corner + (edge - corner) * SQUIRCLE_GROW;
+  // Arc from (cx+fx, cy+fy) to (cx+tx, cy+ty) around the square corner at (cx, cy), bulging toward that corner.
+  const squircleArc = (cx, cy, fx, fy, tx, ty) => {
+    const mx = cx + fx + tx, my = cy + fy + ty;
+    const ax = -tx, ay = -ty, bx = -fx, by = -fy;
+    const pts = [];
+    for (let i = 0; i <= SQUIRCLE_STEPS; i++) {
+      const th = (i / SQUIRCLE_STEPS) * Math.PI / 2;
+      const u = Math.pow(Math.cos(th), 2 / SQUIRCLE_N);
+      const v = Math.pow(Math.sin(th), 2 / SQUIRCLE_N);
+      pts.push([mx + ax * u + bx * v, my + ay * u + by * v]);
+    }
+    let d = '';
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || pts[i + 1];
+      d += 'C' + surfaceCoordinate(p1[0] + (p2[0] - p0[0]) / 6) + ' ' + surfaceCoordinate(p1[1] + (p2[1] - p0[1]) / 6)
+        + ' ' + surfaceCoordinate(p2[0] - (p3[0] - p1[0]) / 6) + ' ' + surfaceCoordinate(p2[1] - (p3[1] - p1[1]) / 6)
+        + ' ' + surfaceCoordinate(p2[0]) + ' ' + surfaceCoordinate(p2[1]);
+    }
+    return d;
+  };
+
   function buildControlsSurfacePath(progress) {
     const x = surfaceEase(progress / .82);
     const y = surfaceEase((progress - .12) / .88);
@@ -2924,15 +2953,23 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
     const openRight = controlsWidth - 1;
     const openRightInset = controlsWidth - 12;
     const openBottom = controlsHeight - 1;
+    const cRight = px(43, openRight), cLeft = px(-2, 43);
+    const cTop = py(islandTop, 1), cBottom = py(islandBottom, openBottom);
+    const eRightAdv = grown(cRight, px(38, openRightInset));
+    const eLeftAdv = grown(cLeft, px(-2, 55));
+    const eTopAdv = grown(cTop, py(islandTop + 5, 12));
+    const eBottomAdv = grown(cBottom, py(islandBottom - 5, openBottom - 11));
+    const eLeftDown = grown(cTop, py(islandTop, 13));
+    const eLeftUp = grown(cBottom, py(islandBottom, openBottom - 12));
 
-    return `M${px(-2, 55)} ${py(islandTop, 1)}H${px(38, openRightInset)}`
-      + `Q${px(43, openRight)} ${py(islandTop, 1)} ${px(43, openRight)} ${py(islandTop + 5, 12)}`
-      + `V${py(islandBottom - 5, openBottom - 11)}`
-      + `Q${px(43, openRight)} ${py(islandBottom, openBottom)} ${px(38, openRightInset)} ${py(islandBottom, openBottom)}`
-      + `H${px(-2, 55)}Q${px(-2, 43)} ${py(islandBottom, openBottom)} `
-      + `${px(-2, 43)} ${py(islandBottom, openBottom - 12)}`
-      + `V${islandBottom}H-2V${islandTop}H${px(-2, 43)}V${py(islandTop, 13)}`
-      + `Q${px(-2, 43)} ${py(islandTop, 1)} ${px(-2, 55)} ${py(islandTop, 1)}Z`;
+    return `M${px(-2, 55)} ${cTop}H${eRightAdv}`
+      + squircleArc(cRight, cTop, eRightAdv - cRight, 0, 0, eTopAdv - cTop)
+      + `V${eBottomAdv}`
+      + squircleArc(cRight, cBottom, 0, eBottomAdv - cBottom, eRightAdv - cRight, 0)
+      + `H${eLeftAdv}`
+      + squircleArc(cLeft, cBottom, eLeftAdv - cLeft, 0, 0, eLeftUp - cBottom)
+      + `V${islandBottom}H-2V${islandTop}H${cLeft}V${eLeftDown}`
+      + squircleArc(cLeft, cTop, 0, eLeftDown - cTop, eLeftAdv - cLeft, 0) + 'Z';
   }
 
   function applyControlsSurfaceProgress(progress) {
@@ -3186,7 +3223,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
     bar = document.createElement('div');
     bar.style.cssText = 'position:fixed; z-index:2147483646; display:none; align-items:center; gap:10px;'
       + 'background:rgba(16,17,20,.88);'
-      + 'border:1px solid rgba(255,255,255,.12); border-radius:14px; padding:8px 14px;'
+      + 'border:1px solid rgba(255,255,255,.12); border-radius:28px;corner-shape:superellipse(1); padding:8px 14px;'
       + 'color:#fff; font:11px system-ui; box-sizing:border-box; user-select:none;'
       + 'box-shadow:0 4px 20px rgba(0,0,0,.4); opacity:0; transform:translateY(8px);'
       + 'transition:opacity .18s, transform .18s; pointer-events:none;';
@@ -3315,9 +3352,9 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
       <div style="position:absolute; left:50%; top:0; bottom:0; width:2px; margin-left:-1px;
         background:rgba(255,255,255,.85); box-shadow:0 0 10px rgba(0,0,0,.7)"></div>
       <div style="position:absolute; right:14px; bottom:10px; color:#fff; font:10px system-ui;
-        background:rgba(15,15,15,.6); border-radius:6px; padding:2px 6px; white-space:nowrap">orig.</div>
+        background:rgba(15,15,15,.6); border-radius:12px;corner-shape:superellipse(1); padding:2px 6px; white-space:nowrap">orig.</div>
       <div style="position:absolute; left:14px; bottom:10px; color:#fff; font:10px system-ui;
-        background:rgba(25,150,100,.65); border-radius:6px; padding:2px 6px">FG</div>`;
+        background:rgba(25,150,100,.65); border-radius:12px;corner-shape:superellipse(1); padding:2px 6px">FG</div>`;
     splitEl.addEventListener('pointerdown', (e) => {
       splitEl.setPointerCapture(e.pointerId);
       const move = (ev) => {
@@ -3350,7 +3387,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
       adviseEl = document.createElement('div');
       adviseEl.style.cssText = 'position:fixed; z-index:2147483646; pointer-events:none;'
         + 'background:rgba(60,45,10,.92); color:#ffd88a;'
-        + 'border:1px solid rgba(255,200,90,.35); border-radius:12px; padding:8px 14px;'
+        + 'border:1px solid rgba(255,200,90,.35); border-radius:24px;corner-shape:superellipse(1); padding:8px 14px;'
         + 'font:12px system-ui; box-shadow:0 4px 20px rgba(0,0,0,.4); max-width:70vw;'
         + 'opacity:0; transition:opacity .25s;';
       document.body.appendChild(adviseEl);
@@ -3378,7 +3415,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
     warnEl = document.createElement('div');
     warnEl.style.cssText = 'position:fixed; z-index:2147483646; pointer-events:none;'
       + 'background:rgba(60,16,16,.9); color:#ffb4a8;'
-      + 'border:1px solid rgba(255,120,100,.35); border-radius:12px; padding:8px 14px;'
+      + 'border:1px solid rgba(255,120,100,.35); border-radius:24px;corner-shape:superellipse(1); padding:8px 14px;'
       + 'font:12px system-ui; box-shadow:0 4px 20px rgba(0,0,0,.4);'
       + 'opacity:0; transform:translateY(-6px); transition:opacity .25s, transform .25s;';
     warnEl.textContent = '⚠ 负载过高，请降低倍率或改用自动';
@@ -4630,7 +4667,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
     localFallbackEl.id = 'fcLocalFallback';
     localFallbackEl.style.cssText = 'position:fixed; left:50%; bottom:92px; transform:translateX(-50%);'
       + 'z-index:2147483647; display:none; max-width:min(92vw,560px); padding:10px 15px;'
-      + 'border-radius:10px; border:1px solid #3c4248; background:rgba(18,20,22,.95);'
+      + 'border-radius:20px;corner-shape:superellipse(1); border:1px solid #3c4248; background:rgba(18,20,22,.95);'
       + 'color:#e8ebed; font:12px/1.45 system-ui; text-align:center; cursor:pointer;'
       + 'box-shadow:0 6px 22px rgba(0,0,0,.5); pointer-events:auto;';
     localFallbackEl.innerHTML = '<b style="color:#7fe0b5">本地视频</b>'
@@ -5250,7 +5287,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
         display:inline-flex;align-items:center;justify-content:center}
       .fc-btn:hover{opacity:1;transform:scale(1.15)}
       .fc-side svg{display:block;margin:auto}
-      .fc-range{-webkit-appearance:none;appearance:none;height:3px;border-radius:3px;margin:0;
+      .fc-range{-webkit-appearance:none;appearance:none;height:3px;border-radius:6px;corner-shape:superellipse(1);margin:0;
         background:var(--fc-track);outline:none;cursor:pointer}
       .fc-range::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:10px;
         border-radius:50%;background:var(--fc-on-accent);transition:transform .15s}
@@ -5258,7 +5295,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
       /* NO backdrop-filter on anything hovering over the RUNNING video: the
          compositor re-blurs the region every frame of a 100+fps canvas - that
          alone janks playback exactly while the cursor summons the UI */
-      .fc-controls-root{--fc-green:#19c37d;--fc-rail-radius:5px;--fc-surface:rgba(13,14,15,.97);--fc-border:rgba(255,255,255,.13);--fc-border-strong:#383c41;--fc-border-hover:#50555c;--fc-hover:rgba(255,255,255,.09);--fc-hover-strong:rgba(255,255,255,.11);--fc-hover-2:#202327;--fc-text:#e8e8e8;--fc-text-strong:#f4f5f5;--fc-muted:#8a8f98;--fc-quiet:#747980;--fc-track:rgba(255,255,255,.22);--fc-outline:rgba(255,255,255,.72);--fc-on-accent:#fff;--fc-switch-off:#3d4148;--fc-input:#181a1d;--fc-menu:#151719;--fc-button:#1b1e21;--fc-scrollbar:#555a61;--fc-thumb:#f2f4f3;--fc-thumb-ring:#62686f;--fc-thumb-border:#111315;--fc-accent-soft:#7fe0b5;--fc-green-hover:#20cd85;--fc-shadow:rgba(0,0,0,.28);--fc-shadow-strong:rgba(0,0,0,.4);
+      .fc-controls-root{--fc-green:#19c37d;--fc-rail-radius:10px;--fc-surface:rgba(13,14,15,.97);--fc-border:rgba(255,255,255,.13);--fc-border-strong:#383c41;--fc-border-hover:#50555c;--fc-hover:rgba(255,255,255,.09);--fc-hover-strong:rgba(255,255,255,.11);--fc-hover-2:#202327;--fc-text:#e8e8e8;--fc-text-strong:#f4f5f5;--fc-muted:#8a8f98;--fc-quiet:#747980;--fc-track:rgba(255,255,255,.22);--fc-outline:rgba(255,255,255,.72);--fc-on-accent:#fff;--fc-switch-off:#3d4148;--fc-input:#181a1d;--fc-menu:#151719;--fc-button:#1b1e21;--fc-scrollbar:#555a61;--fc-thumb:#f2f4f3;--fc-thumb-ring:#62686f;--fc-thumb-border:#111315;--fc-accent-soft:#7fe0b5;--fc-green-hover:#20cd85;--fc-shadow:rgba(0,0,0,.28);--fc-shadow-strong:rgba(0,0,0,.4);
         position:fixed!important;z-index:2147483647!important;left:0;top:0;
         width:376px;height:626px;min-width:0!important;max-width:none!important;
         margin:0!important;padding:0!important;overflow:hidden!important;box-sizing:border-box!important;
@@ -5272,7 +5309,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
       .fc-controls-root:focus-within .fc-controls-stage{opacity:1;transform:translateX(0);
         transition:transform .18s cubic-bezier(.22,.75,.25,1),opacity 0s linear}
       .fc-control-surface{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;
-        overflow:visible!important;pointer-events:none!important;filter:drop-shadow(0 2px 4px var(--fc-shadow))}
+        overflow:visible!important;pointer-events:none!important}
       .fc-surface-shape{fill:var(--fc-surface);stroke:var(--fc-border);stroke-width:1;
         vector-effect:non-scaling-stroke}
       .fc-settings-clip{position:absolute!important;z-index:1!important;inset:0!important;
@@ -5286,7 +5323,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
       .fc-side{position:relative!important;width:34px!important;height:34px!important;
         min-width:34px!important;min-height:34px!important;max-width:34px!important;max-height:34px!important;
         display:grid!important;place-items:center!important;padding:0!important;margin:0!important;
-        box-sizing:border-box!important;border:0!important;border-radius:var(--fc-rail-radius)!important;
+        box-sizing:border-box!important;border:0!important;border-radius:var(--fc-rail-radius)!important;corner-shape:superellipse(1)!important;
         background:transparent!important;color:var(--fc-text-strong)!important;cursor:pointer!important;font:650 12px/1 system-ui!important;
         box-shadow:none!important;opacity:1!important;transform:none!important;
         transition:background-color .12s ease,color .12s ease!important}
@@ -5298,18 +5335,28 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
       .fc-side svg{display:block!important;margin:auto!important}
       .fc-mark{width:19px!important;height:14px!important}
       .fc-settings-icon{width:17px!important;height:17px!important}
-      .fc-panel{position:absolute!important;left:43px!important;top:0!important;width:calc(100% - 44px)!important;
-        height:100%!important;min-width:0!important;max-width:none!important;padding:14px 16px 15px!important;
+      /* inset past the corner radius so neither end of the scrollbar can land on a rounded corner */
+      .fc-panel{position:absolute!important;left:43px!important;top:30px!important;width:calc(100% - 44px)!important;
+        height:calc(100% - 60px)!important;min-width:0!important;max-width:none!important;padding:0 16px!important;
         margin:0!important;box-sizing:border-box!important;border:0!important;border-radius:0!important;
         background:transparent!important;box-shadow:none!important;color:var(--fc-text)!important;
         font:500 12.5px/1.55 system-ui,sans-serif!important;overflow-y:auto!important;overscroll-behavior:contain;
         opacity:0;visibility:hidden;pointer-events:none;transform:translateX(-3px);transform-origin:left center;
         transition:transform .07s cubic-bezier(.4,0,1,1),opacity .07s linear,visibility 0s linear .07s;
         will-change:transform,opacity}
-      .fc-panel{scrollbar-width:thin;scrollbar-color:var(--fc-scrollbar) transparent}
+      /* no scrollbar-width/scrollbar-color here: the standard properties make Chrome ignore every
+         ::-webkit-scrollbar-* rule below, including the one that removes the arrow buttons */
       .fc-panel::-webkit-scrollbar{width:6px}
       .fc-panel::-webkit-scrollbar-track{background:transparent}
-      .fc-panel::-webkit-scrollbar-thumb{border-radius:3px;background:var(--fc-scrollbar)}
+      .fc-panel::-webkit-scrollbar-button,
+      .fc-panel::-webkit-scrollbar-button:vertical:start:decrement,
+      .fc-panel::-webkit-scrollbar-button:vertical:end:increment,
+      .fc-panel::-webkit-scrollbar-button:horizontal:start:decrement,
+      .fc-panel::-webkit-scrollbar-button:horizontal:end:increment,
+      .fc-panel::-webkit-scrollbar-button:vertical,
+      .fc-panel::-webkit-scrollbar-button:horizontal,
+      .fc-panel::-webkit-scrollbar-corner{display:none!important;width:0!important;height:0!important;background:transparent!important;border:0!important}
+      .fc-panel::-webkit-scrollbar-thumb{border-radius:6px;corner-shape:superellipse(1);background:var(--fc-scrollbar)}
       .fc-controls-root[data-panel-open="true"] .fc-panel{opacity:1;visibility:visible;pointer-events:auto;
         transform:translateX(0);transition:transform .11s cubic-bezier(.2,.8,.25,1) .15s,
         opacity .11s linear .15s,visibility 0s linear}
@@ -5319,7 +5366,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
       .fc-brand strong{font:650 14px/1 system-ui;color:var(--fc-text-strong)}
       .fc-version{color:var(--fc-quiet);font:400 10px/1 system-ui}
       .fc-icon-link{width:28px;height:28px;display:flex;align-items:center;justify-content:center;
-        border-radius:7px;color:var(--fc-muted);text-decoration:none;outline:none;
+        border-radius:14px;corner-shape:superellipse(1);color:var(--fc-muted);text-decoration:none;outline:none;
         transition:background .15s,color .15s}
       .fc-icon-link:hover{background:var(--fc-hover-2);color:var(--fc-text-strong)}
       .fc-icon-link:focus-visible{outline:2px solid var(--fc-green);outline-offset:1px}
@@ -5334,7 +5381,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
       .fc-row small{display:block;color:var(--fc-muted);font:500 10.5px/1.35 system-ui;
         margin:1px 0 0;padding:0;letter-spacing:normal;text-transform:none}
       .fc-profile-row{padding-top:5px;padding-bottom:7px}
-      .fc-sw{appearance:none;-webkit-appearance:none;width:36px;height:20px;border-radius:20px;
+      .fc-sw{appearance:none;-webkit-appearance:none;width:36px;height:20px;border-radius:40px;corner-shape:superellipse(1);
         background:var(--fc-switch-off);position:relative;cursor:pointer;outline:none;margin:0;
         transition:background .2s;flex:none}
       .fc-sw::after{content:'';position:absolute;width:16px;height:16px;border-radius:50%;
@@ -5343,12 +5390,12 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
       .fc-sw:checked::after{left:18px}
       .fc-sw:focus-visible{outline:2px solid var(--fc-green);outline-offset:2px}
       .fc-sel:not([data-enhanced="true"]){width:154px;height:31px;flex:none;border:1px solid var(--fc-border-strong);
-        border-radius:var(--fc-rail-radius);background:var(--fc-input);color:var(--fc-text-strong);font:12px/1 system-ui,sans-serif}
+        border-radius:var(--fc-rail-radius);corner-shape:superellipse(1);background:var(--fc-input);color:var(--fc-text-strong);font:12px/1 system-ui,sans-serif}
       .fc-sel[data-enhanced="true"]{display:none!important}
       .fc-select{position:relative;width:154px;flex:none;font:12px/1 system-ui,sans-serif}
       .fc-select-trigger{width:100%;height:31px;display:flex;align-items:center;justify-content:space-between;
         gap:8px;margin:0;padding:0 9px 0 10px;border:1px solid var(--fc-border-strong);
-        border-radius:var(--fc-rail-radius);background:var(--fc-input);color:var(--fc-text-strong);font:inherit;
+        border-radius:var(--fc-rail-radius);corner-shape:superellipse(1);background:var(--fc-input);color:var(--fc-text-strong);font:inherit;
         text-align:left;cursor:pointer;outline:0;transition:background-color .12s ease,border-color .12s ease}
       .fc-select-trigger:hover{background:var(--fc-hover-2);border-color:var(--fc-border-hover)}
       .fc-select-trigger:focus-visible{outline:2px solid var(--fc-green);outline-offset:1px}
@@ -5359,13 +5406,13 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
       .fc-select[data-open="true"] .fc-select-chevron{transform:rotate(180deg)}
       .fc-select-menu{position:absolute;z-index:20;top:calc(100% + 4px);right:0;width:164px;
         max-height:250px;overflow-y:auto;padding:4px;border:1px solid var(--fc-border-strong);
-        border-radius:var(--fc-rail-radius);background:var(--fc-menu);box-shadow:0 4px 8px var(--fc-shadow)}
+        border-radius:var(--fc-rail-radius);corner-shape:superellipse(1);background:var(--fc-menu);box-shadow:0 4px 8px var(--fc-shadow)}
       .fc-select[data-placement="up"] .fc-select-menu{top:auto;bottom:calc(100% + 4px)}
       .fc-select-menu[hidden]{display:none!important}
       .fc-select-options-group{margin:0;padding:0}
       .fc-select-group{padding:7px 8px 4px;color:var(--fc-quiet);font:500 10px/1 system-ui,sans-serif}
       .fc-select-option{width:100%;min-height:30px;display:flex;align-items:center;justify-content:space-between;
-        gap:10px;margin:0;padding:0 10px;border:0;border-radius:3px;background:transparent;color:var(--fc-text);
+        gap:10px;margin:0;padding:0 10px;border:0;border-radius:6px;corner-shape:superellipse(1);background:transparent;color:var(--fc-text);
         font:inherit;text-align:left;cursor:pointer;outline:0;white-space:nowrap}
       .fc-select-option:hover,.fc-select-option:focus-visible{background:var(--fc-hover-2);color:var(--fc-text-strong)}
       .fc-select-option:focus-visible{box-shadow:inset 0 0 0 1px var(--fc-scrollbar)}
@@ -5383,7 +5430,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
         font-variant-numeric:tabular-nums;text-align:right}
       .fc-target-slider{--fc-fill:12%;appearance:none;-webkit-appearance:none;display:block;
         width:100%;height:20px;margin:0;background:transparent;cursor:pointer;outline:none}
-      .fc-target-slider::-webkit-slider-runnable-track{height:3px;border-radius:3px;
+      .fc-target-slider::-webkit-slider-runnable-track{height:3px;border-radius:6px;corner-shape:superellipse(1);
         background:linear-gradient(to right,var(--fc-green) 0 var(--fc-fill),var(--fc-switch-off) var(--fc-fill) 100%)}
       .fc-target-slider::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:15px;height:15px;
         margin-top:-6px;border:2px solid var(--fc-thumb-border);border-radius:50%;background:var(--fc-thumb);
@@ -5395,7 +5442,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
         left:calc(var(--fc-mark-position) + var(--fc-mark-offset));top:0;
         transform:translateX(-50%);white-space:nowrap}
       .fc-open-settings{width:100%;height:35px;display:flex;align-items:center;justify-content:space-between;
-        margin-top:10px;padding:0 11px;border-radius:8px;border:1px solid var(--fc-border-strong);background:var(--fc-button);
+        margin-top:10px;padding:0 11px;border-radius:16px;corner-shape:superellipse(1);border:1px solid var(--fc-border-strong);background:var(--fc-button);
         color:var(--fc-text-strong);font:600 11px system-ui;cursor:pointer;outline:none;
         transition:background .15s,border-color .15s}
       .fc-open-settings:hover{background:var(--fc-hover-2);border-color:var(--fc-border-hover)}
@@ -5519,7 +5566,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
   // frame gets the message; the RUNNING frame answers instantly, a frame that merely
   // has a video answers after 120ms, video-less frames after 250ms - first response
   // wins, so the most relevant frame speaks for the tab.
-  const VERSION = '1.8.5.13';
+  const VERSION = '1.8.5.20';
   try {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg && msg.type === 'fcStatus') {
