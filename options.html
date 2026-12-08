@@ -14,7 +14,7 @@
       <span class="brand-dot" aria-hidden="true"></span>
       <strong>Framegen</strong>
       <h1>高级设置</h1>
-      <span class="version">v1.8.5.8</span>
+      <span class="version">v1.8.5.13</span>
     </div>
     <div class="header-actions">
       <div id="runtimeStatus" class="runtime-status" role="status" aria-live="polite">正在加载设置…</div>
@@ -271,11 +271,11 @@
               <label for="theme">主题</label>
               <p id="themeHint">选择界面配色。「跟随系统」随系统深浅色自动切换，播放器上的悬浮面板会一起跟随。</p>
             </div>
-            <select id="theme" name="theme" aria-describedby="themeHint">
-              <option value="auto">跟随系统</option>
-              <option value="light">浅色</option>
-              <option value="dark">深色</option>
-            </select>
+            <div class="theme-picker" id="theme" role="radiogroup" aria-describedby="themeHint">
+              <button type="button" class="theme-option" data-value="auto" role="radio" aria-checked="true">跟随系统</button>
+              <button type="button" class="theme-option" data-value="light" role="radio" aria-checked="false">浅色</button>
+              <button type="button" class="theme-option" data-value="dark" role="radio" aria-checked="false">深色</button>
+            </div>
           </div>
         </section>
 

@@ -144,9 +144,20 @@
     else delete root.dataset.theme;
   }
 
+  function readThemePicker() {
+    const picked = document.querySelector('.theme-option[aria-checked="true"]');
+    return picked ? picked.dataset.value : 'auto';
+  }
+
+  function writeThemePicker(theme) {
+    for (const option of document.querySelectorAll('.theme-option')) {
+      option.setAttribute('aria-checked', String(option.dataset.value === theme));
+    }
+  }
+
   function readForm() {
     const candidate = {
-      theme: $('theme').value,
+      theme: readThemePicker(),
       factor: $('factor').value,
       targetFps: Number($('targetFps').value),
       autoStartMaxFps: Number($('autoStartMaxFps').value),
@@ -174,7 +185,7 @@
     $('model').value = clean.model;
     $('flowUpsample').value = clean.flowUpsample;
     $('sharpness').value = String(clean.sharpness);
-    $('theme').value = clean.theme;
+    writeThemePicker(clean.theme);
     for (const key of BOOLEAN_FIELDS) $(key).checked = clean[key];
     updateRateControlVisibility(clean.factor);
     updateAutoStartControls();
@@ -496,6 +507,15 @@
 
   function bindEvents() {
     $('fpsLimit').addEventListener('input', updateFpsLimitPresentation);
+    $('theme').addEventListener('click', event => {
+      const option = event.target.closest('.theme-option');
+      if (!option) return;
+      writeThemePicker(option.dataset.value);
+      readForm();
+      externalChangeNotice = false;
+      lastMessage = '';
+      renderStatus();
+    });
     $('settingsForm').addEventListener('input', () => {
       readForm();
       externalChangeNotice = false;

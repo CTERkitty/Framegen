@@ -5258,7 +5258,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
       /* NO backdrop-filter on anything hovering over the RUNNING video: the
          compositor re-blurs the region every frame of a 100+fps canvas - that
          alone janks playback exactly while the cursor summons the UI */
-      .fc-controls-root{G--fc-rail-radius:5px;
+      .fc-controls-root{--fc-green:#19c37d;--fc-rail-radius:5px;--fc-surface:rgba(13,14,15,.97);--fc-border:rgba(255,255,255,.13);--fc-border-strong:#383c41;--fc-border-hover:#50555c;--fc-hover:rgba(255,255,255,.09);--fc-hover-strong:rgba(255,255,255,.11);--fc-hover-2:#202327;--fc-text:#e8e8e8;--fc-text-strong:#f4f5f5;--fc-muted:#8a8f98;--fc-quiet:#747980;--fc-track:rgba(255,255,255,.22);--fc-outline:rgba(255,255,255,.72);--fc-on-accent:#fff;--fc-switch-off:#3d4148;--fc-input:#181a1d;--fc-menu:#151719;--fc-button:#1b1e21;--fc-scrollbar:#555a61;--fc-thumb:#f2f4f3;--fc-thumb-ring:#62686f;--fc-thumb-border:#111315;--fc-accent-soft:#7fe0b5;--fc-green-hover:#20cd85;--fc-shadow:rgba(0,0,0,.28);--fc-shadow-strong:rgba(0,0,0,.4);
         position:fixed!important;z-index:2147483647!important;left:0;top:0;
         width:376px;height:626px;min-width:0!important;max-width:none!important;
         margin:0!important;padding:0!important;overflow:hidden!important;box-sizing:border-box!important;
@@ -5287,14 +5287,14 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
         min-width:34px!important;min-height:34px!important;max-width:34px!important;max-height:34px!important;
         display:grid!important;place-items:center!important;padding:0!important;margin:0!important;
         box-sizing:border-box!important;border:0!important;border-radius:var(--fc-rail-radius)!important;
-        background:transparent!important;color:var(--fc-on-accent)!important;cursor:pointer!important;font:600 12px/1 system-ui!important;
+        background:transparent!important;color:var(--fc-text-strong)!important;cursor:pointer!important;font:650 12px/1 system-ui!important;
         box-shadow:none!important;opacity:1!important;transform:none!important;
         transition:background-color .12s ease,color .12s ease!important}
-      .fc-side:hover{background:var(--fc-hover)!important;color:var(--fc-on-accent)!important;transform:none!important}
+      .fc-side:hover{background:var(--fc-hover)!important;color:var(--fc-text-strong)!important;transform:none!important}
       .fc-side:focus-visible{outline:1px solid var(--fc-outline)!important;outline-offset:-2px!important}
       .fc-side[data-active="true"]{background:var(--fc-green)!important;color:var(--fc-on-accent)!important}
       .fc-side[data-active="true"]:hover{background:var(--fc-green-hover)!important}
-      .fc-side[data-open="true"]{background:var(--fc-hover-strong)!important;color:var(--fc-on-accent)!important}
+      .fc-side[data-open="true"]{background:var(--fc-hover-strong)!important;color:var(--fc-text-strong)!important}
       .fc-side svg{display:block!important;margin:auto!important}
       .fc-mark{width:19px!important;height:14px!important}
       .fc-settings-icon{width:17px!important;height:17px!important}
@@ -5302,7 +5302,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
         height:100%!important;min-width:0!important;max-width:none!important;padding:14px 16px 15px!important;
         margin:0!important;box-sizing:border-box!important;border:0!important;border-radius:0!important;
         background:transparent!important;box-shadow:none!important;color:var(--fc-text)!important;
-        font:12px/1.5 system-ui,sans-serif!important;overflow-y:auto!important;overscroll-behavior:contain;
+        font:500 12.5px/1.55 system-ui,sans-serif!important;overflow-y:auto!important;overscroll-behavior:contain;
         opacity:0;visibility:hidden;pointer-events:none;transform:translateX(-3px);transform-origin:left center;
         transition:transform .07s cubic-bezier(.4,0,1,1),opacity .07s linear,visibility 0s linear .07s;
         will-change:transform,opacity}
@@ -5329,9 +5329,9 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
         font:12px/1.4 system-ui;color:var(--fc-text);text-align:left}
       .fc-row[hidden]{display:none}
       .fc-row>span{display:block;flex:1 1 auto;min-width:0;margin:0;padding:0;
-        font:12px/1.4 system-ui;color:var(--fc-text);text-align:left;
+        font:600 12.5px/1.4 system-ui;color:var(--fc-text);text-align:left;
         letter-spacing:normal;text-transform:none;white-space:normal}
-      .fc-row small{display:block;color:var(--fc-muted);font:400 10px/1.3 system-ui;
+      .fc-row small{display:block;color:var(--fc-muted);font:500 10.5px/1.35 system-ui;
         margin:1px 0 0;padding:0;letter-spacing:normal;text-transform:none}
       .fc-profile-row{padding-top:5px;padding-bottom:7px}
       .fc-sw{appearance:none;-webkit-appearance:none;width:36px;height:20px;border-radius:20px;
@@ -5402,9 +5402,9 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
       .fc-open-settings:focus-visible{outline:2px solid var(--fc-green);outline-offset:1px}
       .fc-open-settings:disabled{opacity:.55;cursor:wait}
       /* light theme: forced by data-fc-theme, or automatic when the system prefers it */
-      html[data-fc-theme="light"] .fc-controls-root{--fc-surface:rgba(252,252,253,.98);--fc-border:rgba(15,18,22,.12);--fc-border-strong:#d5dae0;--fc-border-hover:#aeb6bf;--fc-hover:rgba(15,18,22,.06);--fc-hover-strong:rgba(15,18,22,.1);--fc-hover-2:#eef1f4;--fc-text:#2b3036;--fc-text-strong:#14181c;--fc-muted:#6b7280;--fc-quiet:#8b929b;--fc-track:rgba(15,18,22,.18);--fc-outline:rgba(15,18,22,.5);--fc-on-accent:#fff;--fc-switch-off:#ced4db;--fc-input:#ffffff;--fc-menu:#ffffff;--fc-button:#f4f6f8;--fc-scrollbar:#c2c8cf;--fc-thumb:#ffffff;--fc-thumb-ring:#aab1b9;--fc-thumb-border:#e4e7eb;--fc-accent-soft:#12704c;--fc-green-hover:#1eb37a;--fc-shadow:rgba(15,18,22,.12);--fc-shadow-strong:rgba(15,18,22,.18)}
+      html[data-fc-theme="light"] .fc-controls-root{--fc-surface:rgba(249,250,252,.94);--fc-border:rgba(15,18,22,.2);--fc-border-strong:#d5dae0;--fc-border-hover:#aeb6bf;--fc-hover:rgba(15,18,22,.06);--fc-hover-strong:rgba(15,18,22,.1);--fc-hover-2:#eef1f4;--fc-text:#2b3036;--fc-text-strong:#14181c;--fc-muted:#6b7280;--fc-quiet:#8b929b;--fc-track:rgba(15,18,22,.18);--fc-outline:rgba(15,18,22,.5);--fc-on-accent:#fff;--fc-switch-off:#ced4db;--fc-input:#ffffff;--fc-menu:#ffffff;--fc-button:#f4f6f8;--fc-scrollbar:#c2c8cf;--fc-thumb:#ffffff;--fc-thumb-ring:#aab1b9;--fc-thumb-border:#e4e7eb;--fc-accent-soft:#12704c;--fc-green-hover:#1eb37a;--fc-shadow:rgba(15,18,22,.12);--fc-shadow-strong:rgba(15,18,22,.18)}
       @media (prefers-color-scheme: light){
-        html:not([data-fc-theme="dark"]) .fc-controls-root{--fc-surface:rgba(252,252,253,.98);--fc-border:rgba(15,18,22,.12);--fc-border-strong:#d5dae0;--fc-border-hover:#aeb6bf;--fc-hover:rgba(15,18,22,.06);--fc-hover-strong:rgba(15,18,22,.1);--fc-hover-2:#eef1f4;--fc-text:#2b3036;--fc-text-strong:#14181c;--fc-muted:#6b7280;--fc-quiet:#8b929b;--fc-track:rgba(15,18,22,.18);--fc-outline:rgba(15,18,22,.5);--fc-on-accent:#fff;--fc-switch-off:#ced4db;--fc-input:#ffffff;--fc-menu:#ffffff;--fc-button:#f4f6f8;--fc-scrollbar:#c2c8cf;--fc-thumb:#ffffff;--fc-thumb-ring:#aab1b9;--fc-thumb-border:#e4e7eb;--fc-accent-soft:#12704c;--fc-green-hover:#1eb37a;--fc-shadow:rgba(15,18,22,.12);--fc-shadow-strong:rgba(15,18,22,.18)}
+        html:not([data-fc-theme="dark"]) .fc-controls-root{--fc-surface:rgba(249,250,252,.94);--fc-border:rgba(15,18,22,.2);--fc-border-strong:#d5dae0;--fc-border-hover:#aeb6bf;--fc-hover:rgba(15,18,22,.06);--fc-hover-strong:rgba(15,18,22,.1);--fc-hover-2:#eef1f4;--fc-text:#2b3036;--fc-text-strong:#14181c;--fc-muted:#6b7280;--fc-quiet:#8b929b;--fc-track:rgba(15,18,22,.18);--fc-outline:rgba(15,18,22,.5);--fc-on-accent:#fff;--fc-switch-off:#ced4db;--fc-input:#ffffff;--fc-menu:#ffffff;--fc-button:#f4f6f8;--fc-scrollbar:#c2c8cf;--fc-thumb:#ffffff;--fc-thumb-ring:#aab1b9;--fc-thumb-border:#e4e7eb;--fc-accent-soft:#12704c;--fc-green-hover:#1eb37a;--fc-shadow:rgba(15,18,22,.12);--fc-shadow-strong:rgba(15,18,22,.18)}
       }
     `;
     (document.head || document.documentElement).appendChild(css);
@@ -5519,7 +5519,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
   // frame gets the message; the RUNNING frame answers instantly, a frame that merely
   // has a video answers after 120ms, video-less frames after 250ms - first response
   // wins, so the most relevant frame speaks for the tab.
-  const VERSION = '1.8.5.8';
+  const VERSION = '1.8.5.13';
   try {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg && msg.type === 'fcStatus') {
