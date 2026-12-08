@@ -2,6 +2,16 @@
 // All controls live in the in-player UI by design.
 const $ = (id) => document.getElementById(id);
 
+// The popup follows the theme setting, like the options page and the in-player panel. 'auto' is left to the
+// stylesheet's media query.
+(async () => {
+  try {
+    const { theme } = await chrome.storage.local.get('theme');
+    const root = document.documentElement;
+    if (theme === 'light' || theme === 'dark') root.dataset.theme = theme;
+  } catch { /* storage unavailable */ }
+})();
+
 let tabId = null;
 
 async function askStatus() {

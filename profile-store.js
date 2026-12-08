@@ -10,11 +10,12 @@
     'factor', 'targetFps', 'fpsLimit', 'anime', 'debug', 'res', 'hoverReveal', 'showBar', 'compare',
     'fg', 'sr', 'srWithFg', 'hdr', 'sharpness', 'showFps', 'showWatermark', 'showWarnings', 'subtitleOverlay', 'guard', 'fillDisplay', 'model',
     'flowUpsample', 'autoStart', 'autoStartMaxFps',
-    'cadenceSmoothing', 'periodicRepair', 'renderCubic', 'motionAdaptive', 'limitToDisplay',
+    'cadenceSmoothing', 'periodicRepair', 'renderCubic', 'motionAdaptive', 'limitToDisplay', 'theme',
   ]);
   const OUTPUT_RATES = Object.freeze(['auto', 'native', 'hz', 'target', 2, 3, 4, 5, 6]);
   const RESOLUTIONS = Object.freeze([288, 360, 480, 720, 1080, 1440]);
   const MODELS = Object.freeze(['v7s', 'flyhigh', 'flyhigh2']);
+  const THEMES = Object.freeze(['auto', 'light', 'dark']);
   const FLOW_UPSAMPLE_MODES = Object.freeze(['edge', 'gate', 'bilinear']);
   const TARGET_FPS_MIN = 2;
   const TARGET_FPS_MAX = 1000;
@@ -56,6 +57,7 @@
     renderCubic: true,
     motionAdaptive: false,
     limitToDisplay: true,
+    theme: 'auto',
   });
   const LEGACY_CURRENT_PROFILE = Object.freeze({
     id: 'current-settings',
@@ -171,6 +173,7 @@
       renderCubic: booleanValue(source.renderCubic, DEFAULT_SETTINGS.renderCubic),
       motionAdaptive: booleanValue(source.motionAdaptive, DEFAULT_SETTINGS.motionAdaptive),
       limitToDisplay: booleanValue(source.limitToDisplay, DEFAULT_SETTINGS.limitToDisplay),
+      theme: THEMES.includes(source.theme) ? source.theme : DEFAULT_SETTINGS.theme,
     };
   }
 
@@ -461,6 +464,7 @@
     OUTPUT_RATES,
     RESOLUTIONS,
     MODELS,
+    THEMES,
     TARGET_FPS_MIN,
     TARGET_FPS_MAX,
     FPS_LIMIT_PRESETS,

@@ -17,6 +17,49 @@
   --danger-bg: #713132;
 }
 
+/* Light theme: forced by the theme setting, or automatic when the system prefers light. */
+html[data-theme="light"],
+html[data-theme="light"] :root {
+  color-scheme: light;
+  --page: #f6f7f9;
+  --bar: #ffffff;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-hover: #f1f3f6;
+  --border: #e3e6ea;
+  --border-strong: #cfd4da;
+  --text: #1b1f24;
+  --muted: #5f6771;
+  --quiet: #7b838d;
+  --green: #109e6e;
+  --green-hover: #0e8c61;
+  --green-dark: #0b6b4a;
+  --danger: #b42318;
+  --danger-bg: #fde8e6;
+}
+
+@media (prefers-color-scheme: light) {
+  html:not([data-theme="dark"]):root,
+  html:not([data-theme="dark"]) {
+    color-scheme: light;
+    --page: #f6f7f9;
+    --bar: #ffffff;
+    --surface: #ffffff;
+    --surface-raised: #ffffff;
+    --surface-hover: #f1f3f6;
+    --border: #e3e6ea;
+    --border-strong: #cfd4da;
+    --text: #1b1f24;
+    --muted: #5f6771;
+    --quiet: #7b838d;
+    --green: #109e6e;
+    --green-hover: #0e8c61;
+    --green-dark: #0b6b4a;
+    --danger: #b42318;
+    --danger-bg: #fde8e6;
+  }
+}
+
 * {
   box-sizing: border-box;
 }

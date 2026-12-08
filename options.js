@@ -137,8 +137,16 @@
     $('autoStartMaxFps').disabled = !$('autoStart').checked;
   }
 
+  // The options page previews the theme immediately; the value is saved like any other setting.
+  function applyTheme(theme) {
+    const root = document.documentElement;
+    if (theme === 'light' || theme === 'dark') root.dataset.theme = theme;
+    else delete root.dataset.theme;
+  }
+
   function readForm() {
     const candidate = {
+      theme: $('theme').value,
       factor: $('factor').value,
       targetFps: Number($('targetFps').value),
       autoStartMaxFps: Number($('autoStartMaxFps').value),
@@ -150,6 +158,7 @@
     };
     for (const key of BOOLEAN_FIELDS) candidate[key] = $(key).checked;
     draftSettings = settingsCopy(candidate);
+    applyTheme(draftSettings.theme);
     updateRateControlVisibility(draftSettings.factor);
     updateAutoStartControls();
   }
@@ -165,6 +174,7 @@
     $('model').value = clean.model;
     $('flowUpsample').value = clean.flowUpsample;
     $('sharpness').value = String(clean.sharpness);
+    $('theme').value = clean.theme;
     for (const key of BOOLEAN_FIELDS) $(key).checked = clean[key];
     updateRateControlVisibility(clean.factor);
     updateAutoStartControls();

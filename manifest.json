@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Framegen 补帧",
-  "version": "1.8.5.7",
+  "version": "1.8.5.8",
   "action": {
     "default_title": "Framegen 补帧",
     "default_popup": "popup.html",

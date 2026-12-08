@@ -14,7 +14,7 @@
       <span class="brand-dot" aria-hidden="true"></span>
       <strong>Framegen</strong>
       <h1>高级设置</h1>
-      <span class="version">v1.8.5.7</span>
+      <span class="version">v1.8.5.8</span>
     </div>
     <div class="header-actions">
       <div id="runtimeStatus" class="runtime-status" role="status" aria-live="polite">正在加载设置…</div>
@@ -257,6 +257,25 @@
               <p id="limitToDisplayHint">仅 FlyHigh：请求的帧数不会超过显示器能呈现的上限。</p>
             </div>
             <input id="limitToDisplay" name="limitToDisplay" class="switch" type="checkbox" aria-describedby="limitToDisplayHint">
+          </div>
+        </section>
+
+        <section class="settings-section" aria-labelledby="appearanceHeading">
+          <div class="section-heading">
+            <h2 id="appearanceHeading">外观</h2>
+            <p>界面配色。「跟随系统」会随系统的深浅色设置自动切换。</p>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label for="theme">主题</label>
+              <p id="themeHint">选择界面配色。「跟随系统」随系统深浅色自动切换，播放器上的悬浮面板会一起跟随。</p>
+            </div>
+            <select id="theme" name="theme" aria-describedby="themeHint">
+              <option value="auto">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
           </div>
         </section>
 
