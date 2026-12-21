@@ -274,8 +274,13 @@ export class Player {
       this.pacer.reset(now);
       const pacer = this.pacer, stream = this.stream;
       // a sample from a replaced stream or pacer must not teach the current one
-      this.costSink = { costSample: (...sample) =>
-        this.stream === stream && this.pacer === pacer && pacer.costSample(...sample) };
+      this.costSink = {
+        costSample: (...sample) =>
+          this.stream === stream && this.pacer === pacer && pacer.costSample(...sample),
+        // without it the sampler of engine 0.8 treats every pair as wanted and never pushes a pair idle
+        wantsPair: () => this.stream === stream && this.pacer === pacer
+          && (typeof pacer.wantsPair !== 'function' || pacer.wantsPair()),
+      };
       this.costs = new this.backend.adapters.CostSampler(this.costSink, this.backend.nudge);
     }
     log('stream', `${width}x${height}`, spec.video ? 'video' : 'realtime', `rung ${spec.res}`, `repair ${spec.repair}`, spec.tune ? 'tuned' : 'untuned', this.backend.class);

@@ -327,6 +327,102 @@ input:focus-visible,
   border-top: 0;
 }
 
+/* Advanced enhancement switches: collapsed by default inside the "增强" section. */
+.advanced-enhancements {
+  margin: 12px 14px 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: var(--surface);
+}
+
+.advanced-enhancements-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 11px 16px;
+  border-radius: 12px;
+  background: var(--surface-raised);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.advanced-enhancements-summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced-enhancements-summary:hover {
+  background: var(--surface-hover);
+}
+
+.advanced-enhancements-summary:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: -2px;
+}
+
+.advanced-enhancements-chevron {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-top: -2px;
+  border-right: 1.8px solid var(--muted);
+  border-bottom: 1.8px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.18s ease, margin-top 0.18s ease;
+}
+
+.advanced-enhancements[open] .advanced-enhancements-summary {
+  border-bottom: 1px solid var(--border);
+  border-radius: 12px 12px 0 0;
+}
+
+.advanced-enhancements[open] .advanced-enhancements-chevron {
+  margin-top: -4px;
+  transform: rotate(45deg);
+}
+
+.advanced-enhancements-title {
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 640;
+}
+
+.advanced-enhancements-count {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.advanced-enhancements-count.is-active {
+  border-color: var(--danger-border);
+  background: var(--danger-surface);
+  color: var(--danger);
+}
+
+.advanced-enhancements-warning {
+  margin: 0;
+  padding: 11px 16px;
+  background: var(--danger-surface);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.advanced-enhancements-warning strong {
+  color: var(--danger);
+  font-weight: 680;
+}
+
 .setting-copy {
   min-width: 0;
 }
@@ -691,6 +787,16 @@ dialog input[type="text"] {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 16px;
     padding: 13px 16px;
+  }
+
+  .advanced-enhancements {
+    margin: 10px 10px 12px;
+  }
+
+  .advanced-enhancements-summary,
+  .advanced-enhancements-warning {
+    padding-right: 13px;
+    padding-left: 13px;
   }
 
   .setting-row select,

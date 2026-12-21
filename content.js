@@ -32,8 +32,9 @@
 
   // ---------- settings (chrome.storage.local, live-applied) ----------
   // factor stores output-rate mode: auto/display/custom target, or a fixed 2..6 source multiplier.
-  // model: weight set key from MODELS. v7s is the default: faster (2.57ms vs
-  // 3.05ms @480p, 3.75 vs 5.51 @720p) at equal-or-better quality.
+  // model: weight set key from MODELS. v7s is the shipped default: the lightest option and
+  // the owner's choice (2.57ms vs 3.05ms @480p, 3.75 vs 5.51 @720p vs FlyHigh at equal-or-
+  // better quality). flyhigh2 adds the 0.8.2 engine and its non-integer refresh-rate fixes.
   const MODELS = { v7s: 'rt_v7s', flyhigh: 'flyhighfg', flyhigh2: 'flyhighfg' };
   // Both FlyHigh entries run the same pipeline. flyhigh uses the 0.5.1 package in engine/, flyhigh2 the 0.8.2 one in
   // engine/flyhigh2/ (less GPU time per frame, and the non-integer refresh-rate fixes).
@@ -51,11 +52,14 @@
     return Math.min(240, Math.max(10, Math.round(numeric)));
   }
   function autoStartFpsLimit() { return sanitizeAutoStartFps(cfg.autoStartMaxFps); }
-  const cfg = { factor: 'native', targetFps: 120, fpsLimit: null, anime: true, debug: false, res: 480, hoverReveal: true, showBar: false, compare: false,
-    fg: true, sr: false, srWithFg: true, hdr: false, sharpness: 0, showFps: true, showWatermark: false, showWarnings: true, subtitleOverlay: true, guard: true, fillDisplay: false, model: 'flyhigh',
-    flyhighReady: false,
-    flowUpsample: 'edge', autoStart: true, autoStartMaxFps: AUTO_START_FPS_DEFAULT,
-    cadenceSmoothing: false, periodicRepair: false, renderCubic: true, motionAdaptive: false, limitToDisplay: true, theme: 'auto' };
+    // Mirrors Profiles.DEFAULT_SETTINGS in profile-store.js (bump both together): the shipped
+    // defaults are the owner's confirmed configuration — 原生 ×2 at 288p on v7 small, advanced
+    // enhancements off, fps counter and warnings on.
+    const cfg = { factor: 'native', targetFps: 120, fpsLimit: null, anime: false, debug: false, res: 288, hoverReveal: true, showBar: false, compare: false,
+      fg: true, sr: false, srWithFg: false, hdr: false, sharpness: 0, showFps: true, showWatermark: false, showWarnings: true, subtitleOverlay: true, guard: false, fillDisplay: false, model: 'v7s',
+      flyhighReady: false,
+      flowUpsample: 'edge', autoStart: true, autoStartMaxFps: AUTO_START_FPS_DEFAULT,
+      cadenceSmoothing: false, periodicRepair: false, renderCubic: false, motionAdaptive: false, limitToDisplay: false, theme: 'auto' };
   function sanitizeCfg() {
     const legacyTarget = cfg.factor === 'fps60' ? 60 : cfg.factor === 'fps120' ? 120 : null;
     cfg.factor = Cadence.sanitizeOutputRate(cfg.factor);
@@ -4130,7 +4134,11 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
   // the plan snapshot, its re-decision candidate and the probe key all describe the
   // current rate decision - a new decision has to start from an empty slate
   function resetOutputRatePlanState() {
-    resetOutputRatePlanState();
+    outputRatePlanKey = '';
+    outputRatePlanIdentity = null;
+    outputRatePlanSnapshot = null;
+    outputRatePlanCandidate = null;
+    outputRatePlanCandidateSamples = 0;
   }
 
   // a rate/quality change mid-flight: the pacer clock and the pending mids belong to
@@ -5109,11 +5117,11 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
           <option value="1080">极致</option>
           <option value="1440">极限 · 1440p</option>
         </select></div>
-      <div class="fc-row"><span>模型<small>FlyHigh 是新引擎</small></span>
+      <div class="fc-row"><span>模型<small>0.8 较新，开销更低</small></span>
         <select class="fc-sel" id="fcModel">
-          <option value="flyhigh2">FlyHigh 0.8 · 最新</option>
-          <option value="flyhigh">FlyHigh · 新</option>
-          <option value="v7s">v7 small</option>
+          <option value="flyhigh2">FlyHigh 0.8 · 新引擎</option>
+          <option value="flyhigh">FlyHigh 0.5 · 旧版</option>
+          <option value="v7s">v7 small · 内置轻量</option>
         </select></div>
       <label class="fc-row"><span>重复纹理修复<small>修复栅栏/栏杆/窗格撕裂</small></span>
         <input class="fc-sw" type="checkbox" id="fcPeriodicRepair"></label>
@@ -5155,7 +5163,13 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
     panel.querySelector('#fcCopyReport').onclick = async event => {
       const label = event.currentTarget.querySelector('span');
       const original = label.textContent;
-      label.textContent = await window.__framegenCopy();
+      try {
+        label.textContent = await window.__framegenCopy();
+      } catch (e) {
+        // a refused clipboard write must still speak: the button is the only hint that this exists
+        log('copy report', e);
+        label.textContent = '复制失败，详情见控制台';
+      }
       setTimeout(() => { label.textContent = original; }, 2400);
     };
     panel.querySelector('#fcProfile').onchange = async event => {
@@ -5566,7 +5580,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
   // frame gets the message; the RUNNING frame answers instantly, a frame that merely
   // has a video answers after 120ms, video-less frames after 250ms - first response
   // wins, so the most relevant frame speaks for the tab.
-  const VERSION = '1.8.5.20';
+  const VERSION = '1.8.5.24';
   try {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg && msg.type === 'fcStatus') {

@@ -10,6 +10,10 @@
     'showFps', 'showWatermark', 'showWarnings', 'subtitleOverlay', 'compare', 'debug',
     'autoStart', 'periodicRepair', 'cadenceSmoothing', 'renderCubic', 'motionAdaptive', 'limitToDisplay',
   ]);
+  // The advanced switches sit inside the collapsed group of options.html; only their state is counted here.
+  const ADVANCED_ENHANCEMENT_FIELDS = Object.freeze([
+    'anime', 'guard', 'periodicRepair', 'cadenceSmoothing', 'renderCubic', 'motionAdaptive', 'limitToDisplay',
+  ]);
   const FPS_LIMIT_PRESETS = Profiles.FPS_LIMIT_PRESETS;
   const STORE_MUTATION_CONTROLS = Object.freeze([
     'profileSelect', 'newProfile', 'duplicateProfile', 'renameProfile',
@@ -174,6 +178,14 @@
     updateAutoStartControls();
   }
 
+  function updateAdvancedEnhancementCount() {
+    const badge = $('advancedEnhancementCount');
+    if (!badge) return;
+    const enabled = ADVANCED_ENHANCEMENT_FIELDS.filter((key) => $(key).checked).length;
+    badge.textContent = `已开启 ${enabled} 项`;
+    badge.classList.toggle('is-active', enabled > 0);
+  }
+
   function writeForm(settings) {
     const clean = Profiles.sanitizeSettings(settings);
     $('factor').value = String(clean.factor);
@@ -189,6 +201,7 @@
     for (const key of BOOLEAN_FIELDS) $(key).checked = clean[key];
     updateRateControlVisibility(clean.factor);
     updateAutoStartControls();
+    updateAdvancedEnhancementCount();
   }
 
   function renderProfileSelect() {
@@ -253,7 +266,9 @@
       $('editState').textContent = '已是最新';
     }
 
-    $('resetDraft').disabled = !externalChangeNotice && !hasDraftEdits;
+    // 重置是"恢复默认设置"，不是"撤销未保存的修改"：只要不是只读就必须能按。
+    // 旧逻辑在没有草稿改动时把按钮禁用，导致已应用非默认设置的用户按不动它。
+    $('resetDraft').disabled = false;
     $('applySettings').disabled = !pendingApply;
     $('saveProfile').hidden = !selected;
     $('saveProfile').disabled = !selected || !selectedModified;
@@ -436,12 +451,23 @@
     }
   }
 
-  function resetDraft() {
-    if (selectedProfileId) loadProfileDraft(selectedProfileId);
-    else loadCurrentDraft();
+  // 重置 = 恢复默认设置：表单与已保存的设置都回到 DEFAULT_SETTINGS。
+  // 旧实现只是重新加载"当前设置"（runtimeSettings），若没有草稿改动就完全无变化；
+  // 而没有草稿改动时按钮本身还是禁用的，所以用户按了等于没按。
+  async function resetDraft() {
+    if (profileStoreReadOnly) return;
+    const defaults = settingsCopy(Profiles.DEFAULT_SETTINGS);
+    selectedProfileId = null;
+    draftSettings = defaults;
+    draftOrigin = settingsCopy(defaults);
+    draftSource = 'current';
     externalChangeNotice = false;
     lastMessage = '';
+    applyTheme(defaults.theme);
     renderAll({ write: true });
+    await applyDraft();
+    lastMessage = lastMessage === '无法应用设置' ? '无法恢复默认设置' : '已恢复默认设置';
+    renderStatus();
   }
 
   function storageChanged(changes, areaName) {
@@ -518,10 +544,12 @@
     });
     $('settingsForm').addEventListener('input', () => {
       readForm();
+      updateAdvancedEnhancementCount();
       externalChangeNotice = false;
       lastMessage = '';
       renderStatus();
     });
+    $('settingsForm').addEventListener('change', updateAdvancedEnhancementCount);
     $('profileSelect').addEventListener('change', event => selectProfile(event.target.value));
     $('newProfile').addEventListener('click', () => openProfileDialog('new'));
     $('duplicateProfile').addEventListener('click', () => openProfileDialog('duplicate'));
