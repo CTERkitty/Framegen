@@ -724,7 +724,6 @@
   }
   const UI_UPDATE_INTERVAL_MS = 1000 / 15;
   const refreshEstimate = { floorMs: rafFloor, slowCandidateMs: 0, slowSamples: 0, stableSamples: 0 };
-  let outputRatePlanKey = '';
   let outputRatePlanIdentity = null;
   let outputRatePlanSnapshot = null;
   let outputRatePlanCandidate = null;
@@ -966,7 +965,6 @@
         if (generation !== rtGeneration || device !== submittedDevice) return;
         if (!validGpuCostSample(sampleMs)) return;
         prepCostMs = updateRollingGpuCost(prepCostSamples, prepCostMs, sampleMs);
-        outputRatePlanKey = '';
       })
       .catch(() => {})
       .finally(() => {
@@ -1006,7 +1004,6 @@
             || key !== srCostKey) return;
         if (!validGpuCostSample(sampleMs)) return;
         srCostMs = updateRollingGpuCost(srCostSamples, srCostMs, sampleMs);
-        outputRatePlanKey = '';
       })
       .catch(() => {})
       .finally(() => {
@@ -1199,7 +1196,6 @@
       outputRatePlanSnapshot = { ...plan };
       outputRatePlanCandidate = null;
       outputRatePlanCandidateSamples = 0;
-      outputRatePlanKey = `${nextIdentity.state}:${nextIdentity.clampReason || ''}`;
       return plan;
     }
     if (!outputRateIdentityChange(previous, nextIdentity)) {
@@ -1237,7 +1233,6 @@
     outputRatePlanSnapshot = { ...plan };
     outputRatePlanCandidate = null;
     outputRatePlanCandidateSamples = 0;
-    outputRatePlanKey = `${nextIdentity.state}:${nextIdentity.clampReason || ''}`;
     return plan;
   }
   // ---------- shared logger ----------
@@ -1250,6 +1245,30 @@
     const entries = new Array(CAPACITY);
     let head = 0, size = 0, seq = 0, verbose = false;
     const errors = [];
+    // Errors and warnings also survive a page load: they are mirrored to chrome.storage.local
+    // (throttled, capped) so the next session's diagnostic report - or a storage read after a
+    // crash - can still show what went wrong before the reload.
+    const PERSIST_KEY = 'fcLogTail';
+    const PERSIST_CAP = 80;
+    let prevTail = [];
+    let persistQueue = [];
+    let persistTimer = 0;
+    const persistWrite = batch => {
+      try {
+        chrome.storage.local.get(PERSIST_KEY, res => {
+          const prev = res && Array.isArray(res[PERSIST_KEY]) ? res[PERSIST_KEY] : [];
+          try { chrome.storage.local.set({ [PERSIST_KEY]: prev.concat(batch).slice(-PERSIST_CAP) }); } catch { /* storage full */ }
+        });
+      } catch { /* storage unavailable */ }
+    };
+    const schedulePersist = () => {
+      if (persistTimer) return;
+      persistTimer = setTimeout(() => {
+        persistTimer = 0;
+        const batch = persistQueue.splice(0, persistQueue.length);
+        if (batch.length) persistWrite(batch);
+      }, 2000);
+    };
     const text = part => {
       if (typeof part === 'string') return part;
       if (part instanceof Error) return part.stack || part.message;
@@ -1273,6 +1292,8 @@
       }
       if (level === 'error' || level === 'warn') {
         if (errors.length < 100) errors.push({ atMs: performance.now(), message: entry.msg });
+        persistQueue.push({ t: entry.t, lv: level, msg: entry.msg.length > 400 ? entry.msg.slice(0, 400) + '…' : entry.msg });
+        schedulePersist();
       }
     };
     return {
@@ -1289,6 +1310,21 @@
       errors,
       count: () => size,
       clear: () => { head = 0; size = 0; seq = 0; errors.length = 0; },
+      // best-effort flush of anything still queued (page unload)
+      flush: () => {
+        if (persistTimer) { clearTimeout(persistTimer); persistTimer = 0; }
+        const batch = persistQueue.splice(0, persistQueue.length);
+        if (batch.length) persistWrite(batch);
+      },
+      // load the tail kept by earlier sessions so the report can show it
+      loadPrevious: () => {
+        try {
+          chrome.storage.local.get(PERSIST_KEY, res => {
+            const stored = res && Array.isArray(res[PERSIST_KEY]) ? res[PERSIST_KEY] : [];
+            prevTail = stored.slice(-PERSIST_CAP);
+          });
+        } catch { /* storage unavailable */ }
+      },
       exportText: env => {
         const lines = ['# Framegen \u8bca\u65ad\u62a5\u544a', '# \u751f\u6210\u65f6\u95f4: ' + new Date().toISOString(), ''];
         const source = env || {};
@@ -1300,6 +1336,12 @@
           const e = entries[(start + i) % CAPACITY];
           lines.push(new Date(e.t).toISOString().slice(11, 23) + ' [' + e.lv + '] ' + e.msg);
         }
+        if (prevTail.length) {
+          lines.push('', '# 上一次会话的错误/警告（最近 ' + prevTail.length + ' 条）');
+          for (const e of prevTail) {
+            lines.push(new Date(e.t).toISOString().slice(11, 23) + ' [' + e.lv + '] ' + e.msg);
+          }
+        }
         return lines.join('\n');
       },
     };
@@ -1307,6 +1349,8 @@
   globalThis.FramegenLog = FgLog;
   // debug mode keeps the detailed entries and mirrors everything to the console
   FgLog.setVerbose(!!cfg.debug);
+  FgLog.loadPrevious();
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', () => FgLog.flush());
 
   const log = (...a) => {
     FgLog.log(...a);
@@ -3698,13 +3742,11 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
         if (!validGpuCostSample(sampleMs)) return;
         msAvg = updateRollingGpuCost(midCostSamples, msAvg, sampleMs);
         lastMidCostAt = performance.now();
-        outputRatePlanKey = '';
         if (gpuProbe) gpuProbeActive = false;
       })
       .catch(() => {
         if (timingGeneration === rtGeneration && gpuProbe) {
           gpuProbeActive = false;
-          outputRatePlanKey = '';
         }
       });
   }
@@ -4131,10 +4173,9 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
     pumpRafId = callbackId;
   }
 
-  // the plan snapshot, its re-decision candidate and the probe key all describe the
-  // current rate decision - a new decision has to start from an empty slate
+  // the plan snapshot and its re-decision candidate describe the current rate decision -
+  // a new decision has to start from an empty slate
   function resetOutputRatePlanState() {
-    outputRatePlanKey = '';
     outputRatePlanIdentity = null;
     outputRatePlanSnapshot = null;
     outputRatePlanCandidate = null;
@@ -5580,7 +5621,7 @@ fn sampleColor(uv: vec2<f32>) -> vec3<f32> {
   // frame gets the message; the RUNNING frame answers instantly, a frame that merely
   // has a video answers after 120ms, video-less frames after 250ms - first response
   // wins, so the most relevant frame speaks for the tab.
-  const VERSION = '1.8.5.24';
+  const VERSION = '1.8.5.25';
   try {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg && msg.type === 'fcStatus') {

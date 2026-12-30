@@ -50,7 +50,6 @@ export class Upscaler {
     this.outputs.set(key, out);
     if (this.outputs.size > 4) {
       for (const [k, t] of this.outputs) if (k !== key) { try { t.destroy(); } catch { /* gone */ } this.outputs.delete(k); }
-      this.invalidated = true;
     }
     return out;
   }
